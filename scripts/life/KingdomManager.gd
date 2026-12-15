@@ -16,7 +16,7 @@ signal kingdoms_changed
 signal territory_changed
 signal event_logged(text: String)
 
-const TERRITORY_INTERVAL := 1.5      # segundos de simulación entre recálculos
+const TERRITORY_INTERVAL := 1.0      # segundos REALES entre recálculos (coste fijo)
 const DIPLOMACY_INTERVAL := 4.0
 const CLAIM_CENTER := 6.0            # radio que reclama un centro de aldea
 const CLAIM_CASTLE := 9.0            # ... si tiene castillo
@@ -56,6 +56,9 @@ var _by_id: Dictionary = {}
 var _next_id := 0
 var _dist: PackedFloat32Array = PackedFloat32Array()
 var _territory_timer := 0.0
+## Rectángulo que contiene todo el territorio reclamado (BorderLayer solo recorre esto).
+var claim_rect := Rect2i()
+var _counts: Dictionary = {}
 var _diplomacy_timer := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -91,7 +94,7 @@ func _process(delta: float) -> void:
 		k.age += sdt
 	for key in wars.keys():
 		wars[key] = float(wars[key]) + sdt
-	_territory_timer -= sdt
+	_territory_timer -= delta
 	if _territory_timer <= 0.0:
 		_territory_timer = TERRITORY_INTERVAL
 		recompute()
@@ -218,9 +221,12 @@ func recompute() -> void:
 		territory.resize(n)
 		_dist.resize(n)
 	var before := territory.duplicate()
+	var old_rect := claim_rect
 	territory.fill(-1)
 	_dist.fill(1.0e9)
 	friction.clear()
+	_counts.clear()
+	claim_rect = Rect2i()
 
 	for v in entities.villages:
 		if not v.alive or v.kingdom_id < 0 or get_kingdom(v.kingdom_id) == null:
@@ -232,6 +238,9 @@ func recompute() -> void:
 
 	_update_stats()
 	if territory != before:
+		# El rectángulo a repintar debe cubrir también el territorio que se perdió.
+		if old_rect.has_area():
+			claim_rect = claim_rect.merge(old_rect) if claim_rect.has_area() else old_rect
 		territory_changed.emit()
 	kingdoms_changed.emit()
 
@@ -240,6 +249,10 @@ func _claim(center: Vector2i, radius: float, kid: int) -> void:
 	var r := int(ceil(radius))
 	var r2 := radius * radius
 	var w := world.width
+	var y0 := maxi(center.y - r, 0)
+	var x0 := maxi(center.x - r, 0)
+	var rect := Rect2i(x0, y0, mini(center.x + r, w - 1) - x0 + 1, mini(center.y + r, world.height - 1) - y0 + 1)
+	claim_rect = claim_rect.merge(rect) if claim_rect.has_area() else rect
 	for y in range(maxi(center.y - r, 0), mini(center.y + r, world.height - 1) + 1):
 		var dy := float(y - center.y)
 		for x in range(maxi(center.x - r, 0), mini(center.x + r, w - 1) + 1):
@@ -256,6 +269,9 @@ func _claim(center: Vector2i, radius: float, kid: int) -> void:
 				friction[key] = int(friction.get(key, 0)) + 1
 			if d2 < _dist[i]:
 				_dist[i] = d2
+				if other >= 0:
+					_counts[other] = int(_counts.get(other, 0)) - 1
+				_counts[kid] = int(_counts.get(kid, 0)) + 1
 				territory[i] = kid
 
 
@@ -282,12 +298,10 @@ func _update_stats() -> void:
 		k.food += v.food
 		k.wood += v.wood
 		k.stone += v.stone
-	for i in territory.size():
-		var o := territory[i]
-		if o >= 0:
-			var k: Kingdom = _by_id.get(o)
-			if k != null:
-				k.territory += 1
+	for id in _counts.keys():
+		var k: Kingdom = _by_id.get(id)
+		if k != null:
+			k.territory = int(_counts[id])
 	# Un reino sin aldeas desaparece.
 	for k in kingdoms:
 		if k.alive and k.villages == 0 and k.age > 3.0:

@@ -23,7 +23,9 @@ extends Node2D
 signal stats_changed(stats: Dictionary)
 
 const THINKS_PER_SECOND := 6.0
-const MAX_THINKS_PER_FRAME := 6
+## Máximo de ticks de IA por segundo REAL: a 2x/4x cada tick avanza más
+## tiempo de simulación (dt mayor) en lugar de ejecutarse más veces.
+const MAX_THINKS_PER_REAL_SECOND := 8.0
 const MAX_ENTITIES := 700
 const CHUNK := 8
 
@@ -208,13 +210,10 @@ func _process(delta: float) -> void:
 	if sp > 0.0 and not entities.is_empty():
 		var sdt := delta * sp
 		_move_all(sdt)
-		_think_accum += sdt * THINKS_PER_SECOND
-		var n := 0
-		while _think_accum >= 1.0 and n < MAX_THINKS_PER_FRAME:
-			_think_accum -= 1.0
-			_think(1.0 / THINKS_PER_SECOND)
-			n += 1
-		if n >= MAX_THINKS_PER_FRAME:
+		_think_accum += sdt
+		var step := maxf(1.0 / THINKS_PER_SECOND, sp / MAX_THINKS_PER_REAL_SECOND)
+		if _think_accum >= step:
+			_think(minf(_think_accum, step * 2.0))
 			_think_accum = 0.0
 	elif sp > 0.0 and not villages.is_empty():
 		_think(delta * sp)
@@ -369,14 +368,21 @@ func _kill(e: Entity) -> void:
 func _danger_vector(e: Entity) -> Vector2:
 	var v := Vector2.ZERO
 	var c := e.cell()
-	for dy in range(-2, 3):
-		for dx in range(-2, 3):
-			var t := world.get_cell(c.x + dx, c.y + dy)
-			if t == TerrainDB.Type.FIRE or t == TerrainDB.Type.LAVA:
-				var away := Vector2(-dx, -dy)
-				if away == Vector2.ZERO:
-					away = Vector2(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
-				v += away.normalized() / maxf(away.length(), 1.0)
+	# Fuego/lava en un radio de 2 (solo si hay celdas dinámicas en el mundo).
+	if not world.active.is_empty():
+		var w := world.width
+		var cells := world.cells
+		var fire := TerrainDB.Type.FIRE
+		var lava := TerrainDB.Type.LAVA
+		for y in range(maxi(c.y - 2, 0), mini(c.y + 2, world.height - 1) + 1):
+			var row := y * w
+			for x in range(maxi(c.x - 2, 0), mini(c.x + 2, w - 1) + 1):
+				var t := cells[row + x]
+				if t == fire or t == lava:
+					var away := Vector2(c.x - x, c.y - y)
+					if away == Vector2.ZERO:
+						away = Vector2(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
+					v += away.normalized() / maxf(away.length(), 1.0)
 	if e.species == SpeciesDB.Species.WOLF:
 		return v
 	# Los soldados no huyen de lobos ni de enemigos.

@@ -57,9 +57,11 @@ func rebuild() -> void:
 			cols[k.id] = k.color
 	var data := PackedByteArray()
 	data.resize(n * 4)
-	for y in h:
+	# Solo se recorre el rectángulo con territorio; el resto queda transparente.
+	var r := kingdoms.claim_rect
+	for y in range(r.position.y, mini(r.end.y, h)):
 		var row := y * w
-		for x in w:
+		for x in range(r.position.x, mini(r.end.x, w)):
 			var i := row + x
 			var o := terr[i]
 			if o < 0 or not cols.has(o):

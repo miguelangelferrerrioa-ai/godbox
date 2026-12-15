@@ -11,7 +11,7 @@ const TREE_PATH := "res://assets/sprites/tree.png"
 ## Fracción de celdas de bosque que reciben árbol (el resto se ve como sotobosque).
 @export var density: float = 0.55
 ## Tiempo mínimo entre reconstrucciones (segundos reales).
-@export var rebuild_delay: float = 0.6
+@export var rebuild_delay: float = 2.0
 
 var world: WorldSimulation
 var renderer: WorldRenderer
