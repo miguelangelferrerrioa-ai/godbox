@@ -1,0 +1,19 @@
+{
+	"_comment": "Parámetros del generador procedural. Se leen al arrancar (WorldSimulation._load_config). Cambia valores y pulsa 'Nuevo mundo' tras reiniciar la escena.",
+	"width": 256,
+	"height": 160,
+	"noise_frequency": 0.022,
+	"noise_octaves": 5,
+	"noise_lacunarity": 2.0,
+	"noise_gain": 0.5,
+	"moisture_frequency": 0.04,
+	"falloff_strength": 0.85,
+	"falloff_power": 2.2,
+	"land_bias": 0.02,
+	"deep_water_level": 0.30,
+	"shallow_water_level": 0.42,
+	"sand_level": 0.46,
+	"mountain_level": 0.72,
+	"snow_level": 0.86,
+	"forest_moisture": 0.55
+}

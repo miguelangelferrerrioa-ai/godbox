@@ -1,0 +1,129 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/Main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/world/WorldSimulation.gd" id="2_world"]
+[ext_resource type="Script" path="res://scripts/world/WorldRenderer.gd" id="3_renderer"]
+[ext_resource type="Script" path="res://scripts/tools/BrushTool.gd" id="4_brush"]
+[ext_resource type="Script" path="res://scripts/camera/CameraController.gd" id="5_camera"]
+[ext_resource type="Script" path="res://scripts/ui/Toolbar.gd" id="6_toolbar"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.08, 0.09, 0.12, 0.88)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.35, 0.38, 0.45, 0.9)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="WorldSimulation" type="Node" parent="."]
+script = ExtResource("2_world")
+
+[node name="WorldRenderer" type="Sprite2D" parent="."]
+texture_filter = 1
+centered = false
+script = ExtResource("3_renderer")
+
+[node name="BrushTool" type="Node2D" parent="."]
+script = ExtResource("4_brush")
+
+[node name="Camera" type="Camera2D" parent="."]
+script = ExtResource("5_camera")
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Toolbar" type="PanelContainer" parent="UI"]
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 340.0
+offset_bottom = 300.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+script = ExtResource("6_toolbar")
+
+[node name="Margin" type="MarginContainer" parent="UI/Toolbar"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
+
+[node name="VBox" type="VBoxContainer" parent="UI/Toolbar/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Title" type="Label" parent="UI/Toolbar/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "GodBox · Terreno"
+
+[node name="BrushGrid" type="GridContainer" parent="UI/Toolbar/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 4
+theme_override_constants/v_separation = 4
+columns = 2
+
+[node name="SizeRow" type="HBoxContainer" parent="UI/Toolbar/Margin/VBox"]
+layout_mode = 2
+
+[node name="SizeTitle" type="Label" parent="UI/Toolbar/Margin/VBox/SizeRow"]
+layout_mode = 2
+text = "Tamaño"
+
+[node name="SizeSlider" type="HSlider" parent="UI/Toolbar/Margin/VBox/SizeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+focus_mode = 0
+max_value = 24.0
+value = 3.0
+
+[node name="SizeValue" type="Label" parent="UI/Toolbar/Margin/VBox/SizeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(28, 0)
+layout_mode = 2
+text = "3"
+horizontal_alignment = 2
+
+[node name="RegenButton" type="Button" parent="UI/Toolbar/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Generar un mundo nuevo (tecla G)"
+text = "Nuevo mundo (G)"
+
+[node name="HSeparator" type="HSeparator" parent="UI/Toolbar/Margin/VBox"]
+layout_mode = 2
+
+[node name="SeedLabel" type="Label" parent="UI/Toolbar/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.78, 0.85, 1)
+text = "Semilla: -"
+
+[node name="InfoLabel" type="Label" parent="UI/Toolbar/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.78, 0.85, 1)
+text = "-"
+
+[node name="FpsLabel" type="Label" parent="UI/Toolbar/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.85, 0.55, 1)
+text = "FPS: -"
+
+[node name="Help" type="Label" parent="UI/Toolbar/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.62, 0.68, 1)
+theme_override_font_sizes/font_size = 12
+text = "Clic izq: pintar · Rueda: zoom
+Clic der/central: mover · WASD: mover
+1-6: pincel · [ ] o - +: tamaño · Inicio: encuadrar"
