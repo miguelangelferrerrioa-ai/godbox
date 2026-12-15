@@ -13,11 +13,19 @@ enum State {
 	EAT,        # pastar (ovejas)
 	HUNT,       # perseguir una presa (lobos)
 	FLEE,       # huir de fuego, lava o depredadores
+	GO_MINE,    # ir a una cantera (montaña / roca)
+	MINE,       # picar piedra (temporizador)
+	FIGHT,      # combatir cuerpo a cuerpo contra una unidad enemiga
+	SIEGE,      # atacar una casa enemiga
+	PATROL,     # soldado patrullando su territorio
 }
+
+enum Role { CIVILIAN, SOLDIER }
 
 const STATE_NAMES := [
 	"Deambula", "Busca comida", "Recolecta", "Vuelve a la aldea",
 	"Va a construir", "Construye", "Pasta", "Caza", "Huye",
+	"Va a la cantera", "Pica piedra", "Combate", "Asedia", "Patrulla",
 ]
 
 var id: int = 0
@@ -45,6 +53,13 @@ var faction: int = -1
 ## Recursos que lleva encima (aldeanos).
 var food: int = 0
 var wood: int = 0
+var stone: int = 0
+## Civil o soldado (solo aldeanos).
+var role: int = Role.CIVILIAN
+
+## Combate.
+var enemy: Entity = null
+var siege_house: int = -1
 
 var prey: Entity = null
 var flee_dir: Vector2 = Vector2.ZERO

@@ -1,13 +1,16 @@
 """
 GodBox - generador de sprites pixel-art con Blender.
 
-Construye con primitivas un aldeano, una oveja, un lobo y una casa de madera,
+Construye con primitivas un aldeano, un soldado, una oveja, un lobo, una casa
+de madera, un castillo (64x64) y un árbol low-poly,
 y los renderiza en vista cenital (3/4 desde arriba), 32x32 px, fondo transparente,
 sin antialiasing y con contorno oscuro -> aspecto pixel-art.
 
-También genera dos "máscaras" en blanco que el juego tiñe con el color de la aldea:
-  villager_tunic.png  (solo la túnica del aldeano)
-  house_roof.png      (solo el tejado de la casa)
+También genera "máscaras" en blanco que el juego tiñe con el color del reino:
+  villager_tunic.png  (túnica del aldeano)
+  soldier_tunic.png   (túnica del soldado)
+  house_roof.png      (tejado de la casa)
+  castle_roof.png     (tejados de las torres y estandarte del castillo)
 
 Todos los modelos miran hacia +X (derecha). El juego los voltea según la dirección.
 
@@ -102,6 +105,7 @@ def setup_camera(ortho_scale):
 
 
 _materials = {}
+_SMOOTH = True   # False = sombreado plano (look low-poly, usado en el árbol)
 
 
 def mat(name, rgb):
@@ -117,7 +121,10 @@ def _finish(obj, material, name):
     obj.name = name
     obj.data.materials.clear()
     obj.data.materials.append(material)
-    bpy.ops.object.shade_smooth()
+    if _SMOOTH:
+        bpy.ops.object.shade_smooth()
+    else:
+        bpy.ops.object.shade_flat()
     return obj
 
 
@@ -239,17 +246,88 @@ def build_house():
     return {}, ["roof_a", "roof_b"]
 
 
+def build_soldier():
+    parts, _ = build_villager()
+    metal = mat("metal", (0.62, 0.64, 0.68))
+    wood = mat("spear_wood", (0.42, 0.28, 0.14))
+    tunic = mat("tunic", (0.62, 0.62, 0.66))
+    sphere("helmet", (0.0, 0.0, 1.33), (0.27, 0.27, 0.17), metal)
+    box("helmet_rim", (0.0, 0.0, 1.24), (0.58, 0.58, 0.05), metal)
+    cylinder("spear", (0.18, -0.36, 0.95), 0.03, 1.55, wood, rot=(math.radians(-8), 0, 0), verts=6)
+    cone("spear_tip", (0.18, -0.47, 1.78), 0.06, 0.0, 0.20, metal, verts=6)
+    cylinder("shield", (0.05, 0.40, 0.72), 0.26, 0.06, tunic, rot=(math.radians(90), 0, 0), verts=14)
+    return parts, ["tunic", "shield"]
+
+
+def build_tree():
+    global _SMOOTH
+    _SMOOTH = False   # low-poly: caras planas
+    trunk = mat("trunk", (0.40, 0.26, 0.14))
+    leaf_dark = mat("leaf_dark", (0.16, 0.40, 0.15))
+    leaf_mid = mat("leaf_mid", (0.24, 0.52, 0.20))
+    leaf_top = mat("leaf_top", (0.36, 0.64, 0.26))
+    cylinder("trunk", (0.0, 0.0, 0.22), 0.10, 0.44, trunk, verts=6)
+    cone("leaves_0", (0.0, 0.0, 0.62), 0.62, 0.0, 0.85, leaf_dark, verts=7)
+    cone("leaves_1", (0.0, 0.0, 0.98), 0.48, 0.0, 0.72, leaf_mid, verts=7)
+    cone("leaves_2", (0.0, 0.0, 1.30), 0.32, 0.0, 0.56, leaf_top, verts=7)
+    _SMOOTH = True
+    return {}, []
+
+
+def build_castle():
+    stone = mat("castle_stone", (0.66, 0.62, 0.56))
+    stone_dark = mat("castle_stone_dark", (0.48, 0.45, 0.42))
+    roof = mat("castle_roof", (0.82, 0.80, 0.76))   # el juego lo tiñe con el color del reino
+    gate = mat("gate", (0.24, 0.15, 0.08))
+    pole = mat("pole", (0.30, 0.22, 0.14))
+    # Muralla exterior y patio.
+    box("wall_front", (0.0, -0.78, 0.32), (1.70, 0.16, 0.64), stone)
+    box("wall_back", (0.0, 0.78, 0.32), (1.70, 0.16, 0.64), stone)
+    box("wall_left", (-0.78, 0.0, 0.32), (0.16, 1.70, 0.64), stone)
+    box("wall_right", (0.78, 0.0, 0.32), (0.16, 1.70, 0.64), stone)
+    box("yard", (0.0, 0.0, 0.05), (1.45, 1.45, 0.10), stone_dark)
+    # Almenas.
+    for k in range(-3, 4):
+        x = k * 0.24
+        box("cren_f%d" % k, (x, -0.78, 0.70), (0.12, 0.18, 0.12), stone)
+        box("cren_b%d" % k, (x, 0.78, 0.70), (0.12, 0.18, 0.12), stone)
+        box("cren_l%d" % k, (-0.78, x, 0.70), (0.18, 0.12, 0.12), stone)
+        box("cren_r%d" % k, (0.78, x, 0.70), (0.18, 0.12, 0.12), stone)
+    # Torreón central.
+    box("keep", (0.0, 0.10, 0.70), (0.72, 0.72, 1.40), stone)
+    cone("keep_roof", (0.0, 0.10, 1.66), 0.58, 0.0, 0.55, roof, rot=(0, 0, math.radians(45)), verts=4)
+    # Torres en las esquinas con tejado cónico.
+    roofs = ["keep_roof"]
+    for i, (x, y) in enumerate([(-0.80, -0.80), (0.80, -0.80), (-0.80, 0.80), (0.80, 0.80)]):
+        cylinder("tower%d" % i, (x, y, 0.55), 0.26, 1.10, stone, verts=10)
+        cone("tower_roof%d" % i, (x, y, 1.32), 0.33, 0.0, 0.46, roof, verts=10)
+        roofs.append("tower_roof%d" % i)
+    # Puerta y estandarte.
+    box("gate", (0.0, -0.87, 0.24), (0.36, 0.04, 0.46), gate)
+    cylinder("pole", (0.0, 0.10, 2.10), 0.025, 0.55, pole, verts=6)
+    box("banner", (0.16, 0.10, 2.22), (0.30, 0.03, 0.20), roof)
+    roofs.append("banner")
+    return {}, roofs
+
+
+# (nombre, constructor, escala ortográfica, tamaño en píxeles o None = SIZE)
 SPRITES = [
-    ("villager", build_villager, ORTHO_SCALE),
-    ("sheep", build_sheep, ORTHO_SCALE),
-    ("wolf", build_wolf, ORTHO_SCALE),
-    ("house", build_house, HOUSE_ORTHO_SCALE),
+    ("villager", build_villager, ORTHO_SCALE, None),
+    ("soldier", build_soldier, ORTHO_SCALE, None),
+    ("sheep", build_sheep, ORTHO_SCALE, None),
+    ("wolf", build_wolf, ORTHO_SCALE, None),
+    ("house", build_house, HOUSE_ORTHO_SCALE, None),
+    ("tree", build_tree, 1.9, None),
+    ("castle", build_castle, 3.5, 64),
 ]
 
 # Máscara a generar: (sprite, nombre de salida, objetos que forman la máscara)
 MASKS = {
     "villager": ("villager_tunic", ["tunic"]),
     "house": ("house_roof", ["roof_a", "roof_b"]),
+    "soldier": ("soldier_tunic", ["tunic", "shield"]),
+    "castle": ("castle_roof", ["keep_roof", "tower_roof0", "tower_roof1", "tower_roof2",
+                               "tower_roof3", "banner"]),
 }
 
 
@@ -294,10 +372,11 @@ def render_mask(path, mask_names):
 def main():
     out_dir, size = parse_args()
     os.makedirs(out_dir, exist_ok=True)
-    for name, builder, ortho in SPRITES:
+    for name, builder, ortho, own_size in SPRITES:
         reset_scene()
         _materials.clear()
-        setup_render(size)
+        # El castillo se renderiza al doble de resolución (64 px si SIZE = 32).
+        setup_render(own_size * size // SIZE if own_size else size)
         setup_camera(ortho)
         builder()
         add_outlines()

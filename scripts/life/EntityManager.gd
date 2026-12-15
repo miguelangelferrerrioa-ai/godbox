@@ -1,6 +1,6 @@
 class_name EntityManager
 extends Node2D
-## Gestor de vida (Fase 3): aldeanos, ovejas, lobos y aldeas.
+## Gestor de vida: aldeanos (civiles y soldados), ovejas, lobos y aldeas.
 ##
 ## Rendimiento:
 ##  - Las criaturas son objetos Entity (RefCounted), no nodos.
@@ -11,10 +11,14 @@ extends Node2D
 ##    reconstruida en cada tick de IA.
 ##  - Todo respeta la velocidad global de ElementSystem (pausa, 1x, 2x, 4x).
 ##
+## Fase 4 (civilizaciones): piedra, castillos, casas mejoradas, soldados,
+## colonias, combate entre reinos en guerra y asedio/conquista de casas.
+## Los reinos, el territorio y la diplomacia viven en KingdomManager.
+##
 ## Sprites: se cargan de res://assets/sprites/ (generados con Blender mediante
 ## tools/blender/render_sprites.py). Si falta alguno, se dibuja la versión
-## vectorial de respaldo. Las máscaras villager_tunic / house_roof se tiñen con
-## el color de la aldea.
+## vectorial de respaldo. Las máscaras *_tunic / *_roof se tiñen con el color
+## del reino.
 
 signal stats_changed(stats: Dictionary)
 
@@ -23,27 +27,46 @@ const MAX_THINKS_PER_FRAME := 6
 const MAX_ENTITIES := 700
 const CHUNK := 8
 
-const HOUSE_COST := 3            # madera por casa
-const HOUSE_CAPACITY := 3        # habitantes por casa
+# --- Economía ---
+const HOUSE_COST := 3             # madera por casa
+const HOUSE_CAPACITY := 3         # habitantes por casa (nivel 1)
+const HOUSE_CAPACITY_L2 := 5      # habitantes por casa mejorada
+const HOUSE_UPGRADE_STONE := 3
 const MAX_HOUSES_PER_VILLAGE := 14
+const CASTLE_STONE := 6
+const CASTLE_WOOD := 3
+const STONE_WANTED := 10          # piedra que una aldea intenta acumular
 const BIRTH_FOOD_COST := 4
 const BIRTH_INTERVAL := 6.0
+const SOLDIER_FOOD := 5
+const SOLDIER_WOOD := 2
+const COLONY_INTERVAL := 25.0
+const MAX_VILLAGES_PER_KINGDOM := 6
 const HUNGRY := 55.0
 
+# --- Combate ---
+const SOLDIER_HP := 110.0
+const SOLDIER_DAMAGE := 18.0
+const CIVILIAN_DAMAGE := 8.0
+const HOUSE_HP := 60.0
+const HOUSE_DAMAGE := 15.0
+const SOLDIER_SIGHT := 7.0
+const CIVILIAN_SIGHT := 3.5
+const SIEGE_RANGE := 45.0
+
+# --- Dibujo ---
 const SPRITE_DIR := "res://assets/sprites/"
 ## Tamaño en pantalla (píxeles de mundo a zoom 1; 1 celda = 4 px) por especie.
 const SPRITE_SIZE := [11.0, 11.0, 13.0]
+const SOLDIER_SPRITE_SIZE := 12.0
 const HOUSE_SPRITE_SIZE := 15.0
-const VILLAGER_DEFAULT_TUNIC := Color(0.62, 0.62, 0.66)
-
-const VILLAGE_COLORS := [
-	Color(0.85, 0.20, 0.20), Color(0.20, 0.45, 0.90), Color(0.95, 0.80, 0.15),
-	Color(0.65, 0.25, 0.80), Color(0.10, 0.70, 0.65), Color(0.95, 0.50, 0.10),
-]
+const CASTLE_SPRITE_SIZE := 26.0
+const NEUTRAL_COLOR := Color(0.70, 0.70, 0.72)
 
 var world: WorldSimulation
 var renderer: WorldRenderer
 var elements: ElementSystem
+var kingdoms: KingdomManager
 
 var entities: Array[Entity] = []
 var villages: Array[Village] = []
@@ -53,6 +76,7 @@ var _next_id := 1
 var _next_village_id := 0
 var _grid: Dictionary = {}
 var _counts: Array[int] = [0, 0, 0]
+var _soldier_count := 0
 var _think_accum := 0.0
 var _stats_timer := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -61,18 +85,24 @@ var _rng := RandomNumberGenerator.new()
 var _walk: Array[PackedByteArray] = []
 var _mask_forest := PackedByteArray()
 var _mask_grass := PackedByteArray()
+var _mask_stone := PackedByteArray()
 
 # Sprites (null si no existen -> dibujo vectorial).
 var _tex_species: Array[Texture2D] = []
 var _tex_tunic: Texture2D
+var _tex_soldier: Texture2D
+var _tex_soldier_tunic: Texture2D
 var _tex_house: Texture2D
 var _tex_roof: Texture2D
+var _tex_castle: Texture2D
+var _tex_castle_roof: Texture2D
 
 
-func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> void:
+func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem, km: KingdomManager) -> void:
 	world = sim
 	renderer = rend
 	elements = elem
+	kingdoms = km
 	z_index = 3
 	_rng.randomize()
 	_walk.clear()
@@ -84,6 +114,7 @@ func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> vo
 		_walk.append(tbl)
 	_mask_forest = _make_mask([TerrainDB.Type.FOREST])
 	_mask_grass = _make_mask([TerrainDB.Type.GRASS])
+	_mask_stone = _make_mask([TerrainDB.Type.MOUNTAIN, TerrainDB.Type.ROCK])
 	_load_sprites()
 	world.world_generated.connect(clear)
 
@@ -91,8 +122,12 @@ func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> vo
 func _load_sprites() -> void:
 	_tex_species = [_load_tex("villager"), _load_tex("sheep"), _load_tex("wolf")]
 	_tex_tunic = _load_tex("villager_tunic")
+	_tex_soldier = _load_tex("soldier")
+	_tex_soldier_tunic = _load_tex("soldier_tunic")
 	_tex_house = _load_tex("house")
 	_tex_roof = _load_tex("house_roof")
+	_tex_castle = _load_tex("castle")
+	_tex_castle_roof = _load_tex("castle_roof")
 
 
 func _load_tex(file: String) -> Texture2D:
@@ -116,6 +151,7 @@ func clear() -> void:
 	_villages_by_id.clear()
 	_grid.clear()
 	_counts = [0, 0, 0]
+	_soldier_count = 0
 	queue_redraw()
 
 
@@ -146,7 +182,6 @@ func spawn(species: int, c: Vector2i) -> Entity:
 
 
 ## Crea un grupo alrededor de `center` (más grande cuanto mayor sea el pincel).
-## Devuelve cuántas criaturas se crearon.
 func spawn_group(species: int, center: Vector2i, radius: int) -> int:
 	var wanted := clampi(radius, 1, 8)
 	var made := 0
@@ -201,10 +236,13 @@ func get_stats() -> Dictionary:
 			food += v.food
 	return {
 		"villagers": _counts[SpeciesDB.Species.VILLAGER],
+		"soldiers": _soldier_count,
 		"sheep": _counts[SpeciesDB.Species.SHEEP],
 		"wolves": _counts[SpeciesDB.Species.WOLF],
 		"houses": houses,
 		"villages": alive_villages,
+		"kingdoms": kingdoms.alive_kingdoms().size() if kingdoms != null else 0,
+		"wars": kingdoms.wars.size() if kingdoms != null else 0,
 		"food": food,
 	}
 
@@ -213,28 +251,34 @@ func _think(dt: float) -> void:
 	_rebuild_grid()
 	for v in villages:
 		v.members = 0
+		v.soldiers = 0
 	for e in entities:
 		if e.alive and e.species == SpeciesDB.Species.VILLAGER and e.faction >= 0:
 			var v: Village = _villages_by_id.get(e.faction)
 			if v != null:
 				v.members += 1
+				if e.role == Entity.Role.SOLDIER:
+					v.soldiers += 1
 
 	# Iteramos una copia: durante el tick pueden nacer criaturas.
 	var snapshot := entities.duplicate()
 	for e: Entity in snapshot:
 		if e.alive:
 			_think_entity(e, dt)
-	for v in villages:
+	for v in villages.duplicate():
 		if v.alive:
 			_think_village(v, dt)
 
 	# Limpieza de muertos y aldeas abandonadas.
 	var alive_list: Array[Entity] = []
 	_counts = [0, 0, 0]
+	_soldier_count = 0
 	for e in entities:
 		if e.alive:
 			alive_list.append(e)
 			_counts[e.species] += 1
+			if e.role == Entity.Role.SOLDIER:
+				_soldier_count += 1
 	entities = alive_list
 	var alive_v: Array[Village] = []
 	for v in villages:
@@ -305,6 +349,8 @@ func _interrupt(e: Entity) -> void:
 			v.wood += HOUSE_COST
 			v.builders = maxi(v.builders - 1, 0)
 	e.prey = null
+	e.enemy = null
+	e.siege_house = -1
 
 
 func _kill(e: Entity) -> void:
@@ -318,7 +364,8 @@ func _kill(e: Entity) -> void:
 		world.emit_fx(WorldSimulation.Fx.SMOKE, c.y * world.width + c.x)
 
 
-## Vector de huida: se aleja del fuego/lava cercanos y (si no es lobo) de los lobos.
+## Vector de huida: fuego/lava cercanos, lobos (si no es lobo) y, para civiles
+## fuera de su territorio, soldados de un reino enemigo.
 func _danger_vector(e: Entity) -> Vector2:
 	var v := Vector2.ZERO
 	var c := e.cell()
@@ -330,14 +377,26 @@ func _danger_vector(e: Entity) -> Vector2:
 				if away == Vector2.ZERO:
 					away = Vector2(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
 				v += away.normalized() / maxf(away.length(), 1.0)
-	if e.species != SpeciesDB.Species.WOLF:
-		var r := 5.0 if e.species == SpeciesDB.Species.SHEEP else 3.5
-		for o: Entity in _query(e.pos, r):
-			if o.alive and o.species == SpeciesDB.Species.WOLF:
-				var away := e.pos - o.pos
-				if away == Vector2.ZERO:
-					away = Vector2.RIGHT
-				v += away.normalized() * 2.0
+	if e.species == SpeciesDB.Species.WOLF:
+		return v
+	# Los soldados no huyen de lobos ni de enemigos.
+	if e.role == Entity.Role.SOLDIER:
+		return v
+	var r := 5.0 if e.species == SpeciesDB.Species.SHEEP else 3.5
+	var my_k := _kingdom_id_of(e) if e.species == SpeciesDB.Species.VILLAGER else -1
+	var fear_soldiers := my_k >= 0 and kingdoms != null and kingdoms.has_war(my_k) \
+		and kingdoms.owner_at(c.x, c.y) != my_k
+	for o: Entity in _query(e.pos, r):
+		if not o.alive or o == e:
+			continue
+		var scary := o.species == SpeciesDB.Species.WOLF
+		if not scary and fear_soldiers and o.role == Entity.Role.SOLDIER and _is_enemy(my_k, o):
+			scary = true
+		if scary:
+			var away := e.pos - o.pos
+			if away == Vector2.ZERO:
+				away = Vector2.RIGHT
+			v += away.normalized() * 2.0
 	return v
 
 
@@ -355,7 +414,7 @@ func _set_flee_target(e: Entity) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Aldeanos
+# Aldeanos: economía
 # ---------------------------------------------------------------------------
 
 func _village_of(e: Entity) -> Village:
@@ -368,9 +427,18 @@ func _village_of(e: Entity) -> Village:
 	return v
 
 
+func _kingdom_id_of(e: Entity) -> int:
+	var v := _village_of(e)
+	return v.kingdom_id if v != null else -1
+
+
 func _think_villager(e: Entity, _dt: float) -> void:
 	var v := _village_of(e)
 	var c := e.cell()
+
+	# Guerra, patrullas y asedios tienen prioridad.
+	if _think_combat(e, v):
+		return
 
 	match e.state:
 		Entity.State.GATHER:
@@ -398,14 +466,35 @@ func _think_villager(e: Entity, _dt: float) -> void:
 					e.hunger = maxf(e.hunger - 50.0, 0.0)
 			e.state = Entity.State.WANDER
 			return
+		Entity.State.GO_MINE:
+			if e.has_target:
+				return
+			if e.at_target() and _quarry_bonus(c) > 0:
+				e.state = Entity.State.MINE
+				e.timer = 2.2
+			else:
+				e.state = Entity.State.WANDER
+			return
+		Entity.State.MINE:
+			if e.timer > 0.0:
+				return
+			e.stone += _quarry_bonus(c)
+			if v != null:
+				e.set_target_cell(v.center)
+				e.state = Entity.State.RETURN
+			else:
+				e.state = Entity.State.WANDER
+			return
 		Entity.State.RETURN:
 			if e.has_target:
 				return
 			if v != null and e.pos.distance_to(_center_pos(v)) < 1.8:
 				v.food += e.food
 				v.wood += e.wood
+				v.stone += e.stone
 				e.food = 0
 				e.wood = 0
+				e.stone = 0
 				if e.hunger > 40.0 and v.food > 0:
 					v.food -= 1
 					e.hunger = maxf(e.hunger - 50.0, 0.0)
@@ -468,13 +557,13 @@ func _think_villager(e: Entity, _dt: float) -> void:
 				e.state = Entity.State.SEEK_FOOD
 				return
 	else:
-		if e.food + e.wood >= 3:
+		if e.food + e.wood + e.stone >= 3:
 			e.set_target_cell(v.center)
 			e.state = Entity.State.RETURN
 			return
 		if v.wood >= HOUSE_COST and v.builders == 0 \
 				and v.houses.size() < MAX_HOUSES_PER_VILLAGE \
-				and v.houses.size() * HOUSE_CAPACITY < v.members + 2:
+				and _capacity(v) < v.members + 2:
 			var site := _find_build_site(v)
 			if site.x >= 0:
 				v.wood -= HOUSE_COST
@@ -482,6 +571,13 @@ func _think_villager(e: Entity, _dt: float) -> void:
 				e.build_cell = site
 				e.set_target_cell(site)
 				e.state = Entity.State.BUILD
+				return
+		# Piedra para castillos y mejoras (solo aldeas que ya tienen reino).
+		if not e.has_target and v.kingdom_id >= 0 and v.stone < STONE_WANTED and _rng.randf() < 0.3:
+			var q := _find_quarry(c)
+			if q.x >= 0:
+				e.set_target_cell(q)
+				e.state = Entity.State.GO_MINE
 				return
 		if not e.has_target and _rng.randf() < 0.45:
 			var f3 := _find_nearest(c, 12, _mask_forest)
@@ -501,23 +597,63 @@ func _center_pos(v: Village) -> Vector2:
 	return Vector2(v.center) + Vector2(0.5, 0.5)
 
 
-func _found_village(c: Vector2i, group: Array[Entity]) -> void:
+## Plazas de vivienda de la aldea según el nivel de sus casas.
+func _capacity(v: Village) -> int:
+	var cap := 0
+	for idx in v.houses:
+		cap += HOUSE_CAPACITY_L2 if int(v.house_level.get(idx, 1)) >= 2 else HOUSE_CAPACITY
+	return cap
+
+
+## Piedra que da picar en esta celda: 2 junto a una montaña, 1 sobre roca volcánica.
+func _quarry_bonus(c: Vector2i) -> int:
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if world.get_cell(c.x + dx, c.y + dy) == TerrainDB.Type.MOUNTAIN:
+				return 2
+	return 1 if world.get_cell(c.x, c.y) == TerrainDB.Type.ROCK else 0
+
+
+## Celda transitable desde la que se puede picar piedra (o (-1,-1)).
+func _find_quarry(c: Vector2i) -> Vector2i:
+	var q := _find_nearest(c, 14, _mask_stone)
+	if q.x < 0:
+		return q
+	if world.get_cell(q.x, q.y) == TerrainDB.Type.ROCK:
+		return q
+	for d in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1),
+			Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+		var n: Vector2i = q + d
+		if _can_walk(SpeciesDB.Species.VILLAGER, n.x, n.y):
+			return n
+	return Vector2i(-1, -1)
+
+
+func _found_village(c: Vector2i, group: Array[Entity]) -> Village:
+	var v := _new_village(c)
+	for m in group:
+		v.food += m.food
+		v.wood += m.wood
+		v.stone += m.stone
+		m.food = 0
+		m.wood = 0
+		m.stone = 0
+		m.faction = v.id
+	v.members = group.size()
+	return v
+
+
+func _new_village(c: Vector2i) -> Village:
 	var v := Village.new()
 	v.id = _next_village_id
 	_next_village_id += 1
 	v.name = "Aldea %d" % (v.id + 1)
-	v.color = VILLAGE_COLORS[v.id % VILLAGE_COLORS.size()]
+	v.color = NEUTRAL_COLOR
 	v.center = c
-	for m in group:
-		v.food += m.food
-		v.wood += m.wood
-		m.food = 0
-		m.wood = 0
-		m.faction = v.id
-	v.members = group.size()
 	villages.append(v)
 	_villages_by_id[v.id] = v
 	world.emit_fx(WorldSimulation.Fx.SPARK, c.y * world.width + c.x)
+	return v
 
 
 ## Busca un solar libre cerca del centro de la aldea.
@@ -529,6 +665,9 @@ func _find_build_site(v: Village) -> Vector2i:
 			continue
 		var t := world.get_cell(c.x, c.y)
 		if t != TerrainDB.Type.GRASS and t != TerrainDB.Type.SAND and t != TerrainDB.Type.BURNT:
+			continue
+		# Con castillo, deja libre el anillo alrededor del centro.
+		if v.has_castle and absi(c.x - v.center.x) <= 1 and absi(c.y - v.center.y) <= 1:
 			continue
 		var free := true
 		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -548,38 +687,318 @@ func _finish_house(e: Entity, v: Village) -> void:
 	var t := world.get_cell(c.x, c.y)
 	if t == TerrainDB.Type.GRASS or t == TerrainDB.Type.SAND or t == TerrainDB.Type.BURNT:
 		world.set_cell(c.x, c.y, TerrainDB.Type.HOUSE)
-		v.houses.append(c.y * world.width + c.x)
-		world.emit_fx(WorldSimulation.Fx.SMOKE, c.y * world.width + c.x)
+		var idx := c.y * world.width + c.x
+		v.houses.append(idx)
+		v.house_level[idx] = 1
+		v.house_hp[idx] = HOUSE_HP
+		world.emit_fx(WorldSimulation.Fx.SMOKE, idx)
+		# Primera casa -> nace (o se une a) un reino.
+		if kingdoms != null and v.kingdom_id < 0:
+			kingdoms.on_house_built(v)
 	else:
 		v.wood += HOUSE_COST  # el solar dejó de ser válido
 
 
 func _think_village(v: Village, dt: float) -> void:
-	# Las casas pueden quemarse, cubrirse de lava o borrarse con el pincel.
+	# Las casas pueden quemarse, cubrirse de lava, ser conquistadas o borradas.
 	var kept: Array[int] = []
 	for idx in v.houses:
 		if world.cells[idx] == TerrainDB.Type.HOUSE:
 			kept.append(idx)
+		else:
+			v.house_level.erase(idx)
+			v.house_hp.erase(idx)
 	v.houses = kept
 
 	v.birth_timer -= dt
 	if v.birth_timer <= 0.0:
 		v.birth_timer = BIRTH_INTERVAL
-		if not v.houses.is_empty() and v.food >= BIRTH_FOOD_COST \
-				and v.members < v.houses.size() * HOUSE_CAPACITY:
-			var h: int = v.houses[_rng.randi() % v.houses.size()]
-			var hc := world.cell_of(h)
-			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(0, 0)]:
-				var baby := spawn(SpeciesDB.Species.VILLAGER, hc + d)
-				if baby != null:
-					baby.faction = v.id
-					baby.hunger = 10.0
-					v.food -= BIRTH_FOOD_COST
-					v.members += 1
-					break
+		_village_growth(v)
+
+	v.colony_timer -= dt
+	if v.colony_timer <= 0.0:
+		v.colony_timer = COLONY_INTERVAL
+		_try_colony(v)
 
 	if v.members <= 0 and v.houses.is_empty():
 		v.alive = false
+
+
+## Nacimientos, castillo, mejoras de casas y entrenamiento de soldados.
+func _village_growth(v: Village) -> void:
+	# Nacimientos.
+	if not v.houses.is_empty() and v.food >= BIRTH_FOOD_COST and v.members < _capacity(v):
+		var h: int = v.houses[_rng.randi() % v.houses.size()]
+		var hc := world.cell_of(h)
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(0, 0)]:
+			var baby := spawn(SpeciesDB.Species.VILLAGER, hc + d)
+			if baby != null:
+				baby.faction = v.id
+				baby.hunger = 10.0
+				v.food -= BIRTH_FOOD_COST
+				v.members += 1
+				break
+
+	if v.kingdom_id < 0 or kingdoms == null:
+		return
+
+	# Castillo (las capitales ya lo tienen).
+	if not v.has_castle and v.houses.size() >= 3 and v.stone >= CASTLE_STONE and v.wood >= CASTLE_WOOD:
+		v.stone -= CASTLE_STONE
+		v.wood -= CASTLE_WOOD
+		v.has_castle = true
+		for _k in 6:
+			world.emit_fx(WorldSimulation.Fx.SPARK, v.center.y * world.width + v.center.x)
+		var k := kingdoms.get_kingdom(v.kingdom_id)
+		if k != null:
+			kingdoms.log_event("%s levanta un castillo en %s" % [k.name, v.name])
+
+	# Mejorar una casa cuando la aldea está casi llena.
+	if v.stone >= HOUSE_UPGRADE_STONE and v.members >= _capacity(v) - 1:
+		for idx in v.houses:
+			if int(v.house_level.get(idx, 1)) < 2:
+				v.house_level[idx] = 2
+				v.house_hp[idx] = HOUSE_HP * 1.6
+				v.stone -= HOUSE_UPGRADE_STONE
+				world.emit_fx(WorldSimulation.Fx.SPARK, idx)
+				break
+
+	# Entrenar soldados cuando el reino crece (más en guerra).
+	var wanted := v.members / 4
+	if kingdoms.has_war(v.kingdom_id):
+		wanted = v.members / 3 + 1
+	if v.members >= 6 and v.soldiers < wanted and v.food >= SOLDIER_FOOD and v.wood >= SOLDIER_WOOD:
+		for e in entities:
+			if e.alive and e.faction == v.id and e.role == Entity.Role.CIVILIAN \
+					and e.state != Entity.State.BUILD and e.state != Entity.State.CONSTRUCT:
+				e.role = Entity.Role.SOLDIER
+				e.max_hp = SOLDIER_HP
+				e.hp = SOLDIER_HP
+				e.state = Entity.State.WANDER
+				e.has_target = false
+				v.food -= SOLDIER_FOOD
+				v.wood -= SOLDIER_WOOD
+				v.soldiers += 1
+				break
+
+
+## Una aldea grande envía colonos a fundar otra aldea del mismo reino.
+func _try_colony(v: Village) -> void:
+	if kingdoms == null or v.kingdom_id < 0 or v.members < 9 or v.food < 6 or v.wood < 3:
+		return
+	var count := 0
+	for o in villages:
+		if o.alive and o.kingdom_id == v.kingdom_id:
+			count += 1
+	if count >= MAX_VILLAGES_PER_KINGDOM:
+		return
+	var site := _find_colony_site(v)
+	if site.x < 0:
+		return
+	var colony := _new_village(site)
+	kingdoms.adopt(colony, v.kingdom_id)
+	colony.food = 4
+	colony.wood = 3
+	v.food -= 4
+	v.wood -= 3
+	var moved := 0
+	for e in entities:
+		if moved >= 3:
+			break
+		if e.alive and e.faction == v.id and e.role == Entity.Role.CIVILIAN \
+				and e.state != Entity.State.BUILD and e.state != Entity.State.CONSTRUCT:
+			e.faction = colony.id
+			e.set_target_cell(site)
+			e.state = Entity.State.WANDER
+			moved += 1
+	var k := kingdoms.get_kingdom(v.kingdom_id)
+	if k != null:
+		kingdoms.log_event("%s funda una colonia" % k.name)
+
+
+func _find_colony_site(v: Village) -> Vector2i:
+	for _k in 30:
+		var ang := _rng.randf() * TAU
+		var dist := _rng.randf_range(12.0, 20.0)
+		var c := v.center + Vector2i(roundi(cos(ang) * dist), roundi(sin(ang) * dist))
+		if not world.in_bounds(c.x, c.y) or world.get_cell(c.x, c.y) != TerrainDB.Type.GRASS:
+			continue
+		var crowded := false
+		for o in villages:
+			if o.alive and Vector2(o.center).distance_to(Vector2(c)) < 10.0:
+				crowded = true
+				break
+		if not crowded:
+			return c
+	return Vector2i(-1, -1)
+
+
+# ---------------------------------------------------------------------------
+# Aldeanos: guerra
+# ---------------------------------------------------------------------------
+
+func _is_enemy(my_k: int, o: Entity) -> bool:
+	if kingdoms == null or my_k < 0 or not o.alive or o.species != SpeciesDB.Species.VILLAGER:
+		return false
+	var ok := _kingdom_id_of(o)
+	return ok >= 0 and kingdoms.at_war(my_k, ok)
+
+
+## Devuelve true si el combate/patrulla/asedio decide la acción de este tick.
+func _think_combat(e: Entity, v: Village) -> bool:
+	if kingdoms == null or v == null or v.kingdom_id < 0:
+		return false
+	var k := v.kingdom_id
+	var soldier := e.role == Entity.Role.SOLDIER
+
+	# 1) Combate en curso.
+	if e.state == Entity.State.FIGHT:
+		var t := e.enemy
+		if t != null and t.alive and e.pos.distance_to(t.pos) <= 12.0 and _is_enemy(k, t):
+			e.target = t.pos
+			e.has_target = true
+			if e.pos.distance_to(t.pos) < 0.9 and e.cooldown <= 0.0:
+				t.hp -= SOLDIER_DAMAGE if soldier else CIVILIAN_DAMAGE
+				e.cooldown = 0.8
+				if t.hp <= 0.0:
+					_kill(t)
+					e.enemy = null
+					e.state = Entity.State.WANDER
+					e.has_target = false
+			return true
+		e.enemy = null
+		e.state = Entity.State.WANDER
+		e.has_target = false
+
+	if not kingdoms.has_war(k):
+		if e.state == Entity.State.SIEGE:
+			e.state = Entity.State.WANDER
+			e.siege_house = -1
+		return _patrol(e, v) if soldier else false
+
+	# 2) Buscar enemigos cerca. Los civiles solo defienden su propio territorio.
+	var best: Entity = null
+	var best_d := INF
+	for o: Entity in _query(e.pos, SOLDIER_SIGHT if soldier else CIVILIAN_SIGHT):
+		if o == e or not _is_enemy(k, o):
+			continue
+		if not soldier:
+			var oc := o.cell()
+			if kingdoms.owner_at(oc.x, oc.y) != k:
+				continue
+		var d := e.pos.distance_squared_to(o.pos)
+		if d < best_d:
+			best_d = d
+			best = o
+	if best != null:
+		_interrupt(e)
+		e.enemy = best
+		e.state = Entity.State.FIGHT
+		e.target = best.pos
+		e.has_target = true
+		return true
+
+	if not soldier:
+		return false
+	# 3) Soldados: asediar casas enemigas (si no tienen hambre).
+	if e.state == Entity.State.SIEGE:
+		return _siege_step(e, v)
+	if e.hunger <= HUNGRY and _start_siege(e, k):
+		return true
+	return _patrol(e, v)
+
+
+## Soldado sin enemigos a la vista: patrulla su territorio.
+func _patrol(e: Entity, v: Village) -> bool:
+	if e.hunger > HUNGRY:
+		return false   # que vaya a comer con la lógica normal
+	if e.state == Entity.State.PATROL and e.has_target:
+		return true
+	e.state = Entity.State.PATROL
+	for _k in 10:
+		var c := v.center + Vector2i(_rng.randi_range(-9, 9), _rng.randi_range(-9, 9))
+		if kingdoms.owner_at(c.x, c.y) == v.kingdom_id and _can_walk(e.species, c.x, c.y):
+			e.set_target_cell(c)
+			return true
+	_random_target(e, _center_pos(v), 5)
+	return true
+
+
+func _village_owning_house(idx: int) -> Village:
+	for v in villages:
+		if v.alive and v.houses.has(idx):
+			return v
+	return null
+
+
+func _start_siege(e: Entity, k: int) -> bool:
+	var best := -1
+	var best_d := SIEGE_RANGE * SIEGE_RANGE
+	for vv in villages:
+		if not vv.alive or vv.kingdom_id < 0 or not kingdoms.at_war(k, vv.kingdom_id):
+			continue
+		for idx in vv.houses:
+			var d := e.pos.distance_squared_to(Vector2(world.cell_of(idx)) + Vector2(0.5, 0.5))
+			if d < best_d:
+				best_d = d
+				best = idx
+	if best < 0:
+		return false
+	e.siege_house = best
+	e.state = Entity.State.SIEGE
+	e.timer = 40.0   # sin pathfinding: si no llega en 40 s, abandona
+	e.set_target_cell(world.cell_of(best))
+	return true
+
+
+func _siege_step(e: Entity, v: Village) -> bool:
+	var idx := e.siege_house
+	var owner_v: Village = _village_owning_house(idx) if idx >= 0 else null
+	if owner_v == null or world.cells[idx] != TerrainDB.Type.HOUSE or e.timer < 0.0 \
+			or not kingdoms.at_war(v.kingdom_id, owner_v.kingdom_id):
+		e.state = Entity.State.WANDER
+		e.siege_house = -1
+		e.has_target = false
+		return false
+	var hpos := Vector2(world.cell_of(idx)) + Vector2(0.5, 0.5)
+	if e.pos.distance_to(hpos) > 1.3:
+		if not e.has_target:
+			e.target = hpos
+			e.has_target = true
+		return true
+	if e.cooldown <= 0.0:
+		e.cooldown = 1.0
+		var hp := float(owner_v.house_hp.get(idx, HOUSE_HP)) - HOUSE_DAMAGE
+		world.emit_fx(WorldSimulation.Fx.SPARK, idx)
+		if hp <= 0.0:
+			_house_falls(idx, owner_v, v)
+			e.state = Entity.State.WANDER
+			e.siege_house = -1
+		else:
+			owner_v.house_hp[idx] = hp
+	return true
+
+
+## Una casa asediada cae: se conquista (pasa al atacante) o se quema.
+func _house_falls(idx: int, loser: Village, winner: Village) -> void:
+	loser.houses.erase(idx)
+	loser.house_level.erase(idx)
+	loser.house_hp.erase(idx)
+	var kw := kingdoms.get_kingdom(winner.kingdom_id)
+	var kl := kingdoms.get_kingdom(loser.kingdom_id)
+	var near := Vector2(winner.center).distance_to(Vector2(world.cell_of(idx))) < 25.0
+	if near and _rng.randf() < 0.5:
+		winner.houses.append(idx)
+		winner.house_level[idx] = 1
+		winner.house_hp[idx] = HOUSE_HP
+		if kw != null and kl != null:
+			kingdoms.log_event("%s conquista una casa de %s" % [kw.name, kl.name])
+	else:
+		world.ignite(idx)
+		world.flush()
+		if kw != null and kl != null:
+			kingdoms.log_event("%s arrasa una casa de %s" % [kw.name, kl.name])
+	kingdoms.recompute()
 
 
 # ---------------------------------------------------------------------------
@@ -705,7 +1124,7 @@ func _move_all(sdt: float) -> void:
 		if not e.alive or not e.has_target:
 			continue
 		if e.state == Entity.State.GATHER or e.state == Entity.State.CONSTRUCT \
-				or e.state == Entity.State.EAT:
+				or e.state == Entity.State.EAT or e.state == Entity.State.MINE:
 			continue
 		var to := e.target - e.pos
 		var dist := to.length()
@@ -715,7 +1134,7 @@ func _move_all(sdt: float) -> void:
 		var mult := 1.0
 		if e.state == Entity.State.FLEE:
 			mult = 1.6
-		elif e.state == Entity.State.HUNT:
+		elif e.state == Entity.State.HUNT or e.state == Entity.State.FIGHT:
 			mult = 1.35
 		var dir := to / dist
 		if absf(dir.x) > 0.1:
@@ -820,7 +1239,7 @@ func _query(p: Vector2, radius: float) -> Array:
 
 
 # ---------------------------------------------------------------------------
-# Dibujo (un único nodo para todas las criaturas y casas)
+# Dibujo (un único nodo para todas las criaturas, casas y castillos)
 # ---------------------------------------------------------------------------
 
 func _draw() -> void:
@@ -828,21 +1247,29 @@ func _draw() -> void:
 		return
 	var cs := float(renderer.cell_size)
 
-	# Aldeas: casas (encima de su celda HOUSE) y bandera en el centro.
+	# Aldeas: casas (encima de su celda HOUSE) y castillo o bandera en el centro.
 	for v in villages:
 		for idx in v.houses:
 			var hc := world.cell_of(idx)
 			var hp := (Vector2(hc) + Vector2(0.5, 0.5)) * cs
+			var lvl: int = v.house_level.get(idx, 1)
 			if _tex_house != null:
-				_blit(_tex_house, hp + Vector2(0, 3.0), HOUSE_SPRITE_SIZE, 1.0)
+				var s := HOUSE_SPRITE_SIZE * (1.18 if lvl >= 2 else 1.0)
+				var tint := Color(0.85, 0.88, 0.95) if lvl >= 2 else Color.WHITE
+				_blit(_tex_house, hp + Vector2(0, 3.0), s, 1.0, tint)
 				if _tex_roof != null:
-					_blit(_tex_roof, hp + Vector2(0, 3.0), HOUSE_SPRITE_SIZE, 1.0, v.color)
+					_blit(_tex_roof, hp + Vector2(0, 3.0), s, 1.0, v.color)
 			else:
 				_draw_house(hp, v.color)
 		var cp := _center_pos(v) * cs
-		draw_line(cp + Vector2(0, 2), cp + Vector2(0, -7), Color(0.25, 0.18, 0.12), 1.0)
-		draw_colored_polygon(PackedVector2Array([
-			cp + Vector2(0, -7), cp + Vector2(4, -5.5), cp + Vector2(0, -4)]), v.color)
+		if v.has_castle and _tex_castle != null:
+			_blit(_tex_castle, cp + Vector2(0, 6.0), CASTLE_SPRITE_SIZE, 1.0)
+			if _tex_castle_roof != null:
+				_blit(_tex_castle_roof, cp + Vector2(0, 6.0), CASTLE_SPRITE_SIZE, 1.0, v.color)
+		else:
+			draw_line(cp + Vector2(0, 2), cp + Vector2(0, -7), Color(0.25, 0.18, 0.12), 1.0)
+			draw_colored_polygon(PackedVector2Array([
+				cp + Vector2(0, -7), cp + Vector2(4, -5.5), cp + Vector2(0, -4)]), v.color)
 
 	# Criaturas.
 	for e in entities:
@@ -877,13 +1304,20 @@ func _blit(tex: Texture2D, p: Vector2, s: float, facing: float, color: Color = C
 func _draw_creature_sprite(e: Entity, p: Vector2, tex: Texture2D) -> void:
 	var s: float = SPRITE_SIZE[e.species]
 	if e.species == SpeciesDB.Species.VILLAGER:
-		_blit(tex, p, s, e.facing)
 		var v: Village = _villages_by_id.get(e.faction) if e.faction >= 0 else null
-		if v != null and _tex_tunic != null:
-			_blit(_tex_tunic, p, s, e.facing, v.color)
-		if e.wood > 0:
-			draw_rect(Rect2(p + Vector2(e.facing * 2.2 - 0.7, -4.0), Vector2(1.6, 1.6)), Color(0.45, 0.28, 0.12))
-		if e.state == Entity.State.CONSTRUCT:
+		var base := tex
+		var mask := _tex_tunic
+		if e.role == Entity.Role.SOLDIER and _tex_soldier != null:
+			base = _tex_soldier
+			mask = _tex_soldier_tunic
+			s = SOLDIER_SPRITE_SIZE
+		_blit(base, p, s, e.facing)
+		if v != null and mask != null:
+			_blit(mask, p, s, e.facing, v.color)
+		if e.wood > 0 or e.stone > 0:
+			var load_col := Color(0.45, 0.28, 0.12) if e.wood > 0 else Color(0.6, 0.6, 0.62)
+			draw_rect(Rect2(p + Vector2(e.facing * 2.2 - 0.7, -4.0), Vector2(1.6, 1.6)), load_col)
+		if e.state == Entity.State.CONSTRUCT or e.state == Entity.State.MINE:
 			draw_line(p + Vector2(e.facing * 2.0, -5.0), p + Vector2(e.facing * 4.0, -7.5), Color(0.9, 0.9, 0.9), 1.0)
 	elif e.species == SpeciesDB.Species.WOLF and e.state == Entity.State.HUNT:
 		_blit(tex, p, s, e.facing, Color(1.0, 0.7, 0.65))
@@ -899,7 +1333,7 @@ func _draw_house(p: Vector2, roof: Color) -> void:
 
 
 func _draw_villager(e: Entity, p: Vector2) -> void:
-	var tunic := Color(0.55, 0.55, 0.58)
+	var tunic := NEUTRAL_COLOR
 	var v: Village = _villages_by_id.get(e.faction) if e.faction >= 0 else null
 	if v != null:
 		tunic = v.color

@@ -4,6 +4,7 @@ extends PanelContainer
 ## Muestra el tick actual y cuántas celdas dinámicas hay activas.
 
 signal speed_changed(speed: float)
+signal kingdoms_requested
 
 const SPEEDS := [0.0, 1.0, 2.0, 4.0]
 const LABELS := ["Pausa", "1x", "2x", "4x"]
@@ -30,6 +31,14 @@ func _ready() -> void:
 		b.pressed.connect(func() -> void: set_speed(s))
 		_row.add_child(b)
 		_buttons.append(b)
+	var sep := VSeparator.new()
+	_row.add_child(sep)
+	var kb := Button.new()
+	kb.text = "Reinos (K)"
+	kb.focus_mode = Control.FOCUS_NONE
+	kb.tooltip_text = "Panel de reinos y diplomacia"
+	kb.pressed.connect(func() -> void: kingdoms_requested.emit())
+	_row.add_child(kb)
 	_row.move_child(_tick_label, _row.get_child_count() - 1)
 	set_speed(1.0)
 

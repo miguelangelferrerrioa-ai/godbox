@@ -4,12 +4,13 @@ extends PanelContainer
 ## Los botones se generan desde TerrainDB.PAINTABLE y PowerDB.LIST (data-driven).
 ##
 ## Atajos: 1..6 = terreno, 7 8 9 0 = poderes, Q E R = vida, [ ] o - + = tamaño,
-## G = nuevo mundo.
+## G = nuevo mundo, B = mostrar/ocultar fronteras.
 
 signal brush_selected(terrain: int)
 signal power_selected(power: int)
 signal brush_size_changed(radius: int)
 signal regenerate_requested
+signal borders_toggled(shown: bool)
 
 @onready var _brush_grid: GridContainer = %BrushGrid
 @onready var _power_grid: GridContainer = %PowerGrid
@@ -24,6 +25,7 @@ signal regenerate_requested
 var _buttons: Array[Button] = []        # terreno
 var _power_buttons: Array[Button] = []  # poderes y vida, indexados por id de poder
 var _group := ButtonGroup.new()         # compartido: solo una herramienta activa
+var _borders_button: Button
 
 
 func _ready() -> void:
@@ -35,6 +37,22 @@ func _ready() -> void:
 	_size_slider.value_changed.connect(_on_size_changed)
 	_regen_button.pressed.connect(func() -> void: regenerate_requested.emit())
 	_info_label.text = "-"
+	# Botón de fronteras, justo debajo de "Nuevo mundo".
+	_borders_button = Button.new()
+	_borders_button.toggle_mode = true
+	_borders_button.button_pressed = true
+	_borders_button.focus_mode = Control.FOCUS_NONE
+	_borders_button.tooltip_text = "Mostrar u ocultar las fronteras de los reinos (tecla B)"
+	_borders_button.toggled.connect(_on_borders_toggled)
+	var parent := _regen_button.get_parent()
+	parent.add_child(_borders_button)
+	parent.move_child(_borders_button, _regen_button.get_index() + 1)
+	_on_borders_toggled(true)
+
+
+func _on_borders_toggled(shown: bool) -> void:
+	_borders_button.text = "Ocultar fronteras (B)" if shown else "Mostrar fronteras (B)"
+	borders_toggled.emit(shown)
 
 
 func _build_brush_buttons() -> void:
@@ -114,11 +132,13 @@ func set_seed(seed_value: int) -> void:
 	_seed_label.text = "Semilla: %d" % seed_value
 
 
-func set_hover_info(cell: Vector2i, terrain: int) -> void:
+func set_hover_info(cell: Vector2i, terrain: int, owner_name: String = "") -> void:
 	if terrain < 0:
 		_info_label.text = "-"
 	else:
 		_info_label.text = "(%d, %d)  %s" % [cell.x, cell.y, TerrainDB.get_name_of(terrain)]
+		if owner_name != "":
+			_info_label.text += "\n" + owner_name
 
 
 func _process(_delta: float) -> void:
@@ -159,4 +179,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		KEY_G:
 			regenerate_requested.emit()
+			get_viewport().set_input_as_handled()
+		KEY_B:
+			_borders_button.button_pressed = not _borders_button.button_pressed
 			get_viewport().set_input_as_handled()

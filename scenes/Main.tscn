@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="Script" path="res://scripts/Main.gd" id="1_main"]
 [ext_resource type="Script" path="res://scripts/world/WorldSimulation.gd" id="2_world"]
@@ -11,6 +11,10 @@
 [ext_resource type="Script" path="res://scripts/ui/TimeControls.gd" id="9_time"]
 [ext_resource type="Script" path="res://scripts/life/EntityManager.gd" id="10_entities"]
 [ext_resource type="Script" path="res://scripts/ui/StatsPanel.gd" id="11_stats"]
+[ext_resource type="Script" path="res://scripts/life/KingdomManager.gd" id="12_kingdoms"]
+[ext_resource type="Script" path="res://scripts/world/BorderLayer.gd" id="13_borders"]
+[ext_resource type="Script" path="res://scripts/world/TreeLayer.gd" id="14_trees"]
+[ext_resource type="Script" path="res://scripts/ui/KingdomPanel.gd" id="15_kpanel"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 bg_color = Color(0.08, 0.09, 0.12, 0.88)
@@ -35,11 +39,20 @@ texture_filter = 1
 centered = false
 script = ExtResource("3_renderer")
 
+[node name="TreeLayer" type="MultiMeshInstance2D" parent="."]
+script = ExtResource("14_trees")
+
+[node name="BorderLayer" type="Sprite2D" parent="."]
+script = ExtResource("13_borders")
+
 [node name="ElementSystem" type="Node" parent="."]
 script = ExtResource("7_elements")
 
 [node name="EntityManager" type="Node2D" parent="."]
 script = ExtResource("10_entities")
+
+[node name="KingdomManager" type="Node" parent="."]
+script = ExtResource("12_kingdoms")
 
 [node name="EffectsLayer" type="Node2D" parent="."]
 script = ExtResource("8_effects")
@@ -166,15 +179,16 @@ text = "Clic izq: pintar · Rueda: zoom
 Clic der/central: mover · WASD: mover
 1-6: terreno · 7-0: poderes · Q E R: vida
 - +: tamaño (y tamaño del grupo invocado)
-Espacio: pausa · Inicio: encuadrar"
+Espacio: pausa · Inicio: encuadrar
+B: fronteras · K: panel de reinos"
 
 [node name="TimeControls" type="PanelContainer" parent="UI"]
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -200.0
+offset_left = -280.0
 offset_top = 10.0
-offset_right = 200.0
+offset_right = 280.0
 offset_bottom = 50.0
 grow_horizontal = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
@@ -204,7 +218,7 @@ horizontal_alignment = 2
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -190.0
+offset_left = -200.0
 offset_top = 10.0
 offset_right = -10.0
 offset_bottom = 60.0
@@ -228,10 +242,22 @@ mouse_filter = 2
 [node name="Title" type="Label" parent="UI/StatsPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
-text = "Población"
+text = "Población y reinos"
 
 [node name="StatsLabel" type="Label" parent="UI/StatsPanel/Margin/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.82, 0.85, 0.9, 1)
 text = "Aldeanos:  0"
+
+[node name="KingdomPanel" type="PanelContainer" parent="UI"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -470.0
+offset_top = 250.0
+offset_right = -10.0
+offset_bottom = 300.0
+grow_horizontal = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+script = ExtResource("15_kpanel")
