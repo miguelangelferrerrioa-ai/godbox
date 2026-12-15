@@ -10,6 +10,11 @@ extends Node2D
 ##  - Las búsquedas de vecinos usan una rejilla espacial (chunks de 8x8 celdas)
 ##    reconstruida en cada tick de IA.
 ##  - Todo respeta la velocidad global de ElementSystem (pausa, 1x, 2x, 4x).
+##
+## Sprites: se cargan de res://assets/sprites/ (generados con Blender mediante
+## tools/blender/render_sprites.py). Si falta alguno, se dibuja la versión
+## vectorial de respaldo. Las máscaras villager_tunic / house_roof se tiñen con
+## el color de la aldea.
 
 signal stats_changed(stats: Dictionary)
 
@@ -24,6 +29,12 @@ const MAX_HOUSES_PER_VILLAGE := 14
 const BIRTH_FOOD_COST := 4
 const BIRTH_INTERVAL := 6.0
 const HUNGRY := 55.0
+
+const SPRITE_DIR := "res://assets/sprites/"
+## Tamaño en pantalla (píxeles de mundo a zoom 1; 1 celda = 4 px) por especie.
+const SPRITE_SIZE := [11.0, 11.0, 13.0]
+const HOUSE_SPRITE_SIZE := 15.0
+const VILLAGER_DEFAULT_TUNIC := Color(0.62, 0.62, 0.66)
 
 const VILLAGE_COLORS := [
 	Color(0.85, 0.20, 0.20), Color(0.20, 0.45, 0.90), Color(0.95, 0.80, 0.15),
@@ -51,6 +62,12 @@ var _walk: Array[PackedByteArray] = []
 var _mask_forest := PackedByteArray()
 var _mask_grass := PackedByteArray()
 
+# Sprites (null si no existen -> dibujo vectorial).
+var _tex_species: Array[Texture2D] = []
+var _tex_tunic: Texture2D
+var _tex_house: Texture2D
+var _tex_roof: Texture2D
+
 
 func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> void:
 	world = sim
@@ -67,7 +84,22 @@ func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> vo
 		_walk.append(tbl)
 	_mask_forest = _make_mask([TerrainDB.Type.FOREST])
 	_mask_grass = _make_mask([TerrainDB.Type.GRASS])
+	_load_sprites()
 	world.world_generated.connect(clear)
+
+
+func _load_sprites() -> void:
+	_tex_species = [_load_tex("villager"), _load_tex("sheep"), _load_tex("wolf")]
+	_tex_tunic = _load_tex("villager_tunic")
+	_tex_house = _load_tex("house")
+	_tex_roof = _load_tex("house_roof")
+
+
+func _load_tex(file: String) -> Texture2D:
+	var path := SPRITE_DIR + file + ".png"
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return null
 
 
 func _make_mask(types: Array) -> PackedByteArray:
@@ -801,7 +833,12 @@ func _draw() -> void:
 		for idx in v.houses:
 			var hc := world.cell_of(idx)
 			var hp := (Vector2(hc) + Vector2(0.5, 0.5)) * cs
-			_draw_house(hp, v.color)
+			if _tex_house != null:
+				_blit(_tex_house, hp + Vector2(0, 3.0), HOUSE_SPRITE_SIZE, 1.0)
+				if _tex_roof != null:
+					_blit(_tex_roof, hp + Vector2(0, 3.0), HOUSE_SPRITE_SIZE, 1.0, v.color)
+			else:
+				_draw_house(hp, v.color)
 		var cp := _center_pos(v) * cs
 		draw_line(cp + Vector2(0, 2), cp + Vector2(0, -7), Color(0.25, 0.18, 0.12), 1.0)
 		draw_colored_polygon(PackedVector2Array([
@@ -813,17 +850,45 @@ func _draw() -> void:
 			continue
 		var p := e.pos * cs
 		draw_rect(Rect2(p + Vector2(-2.0, 0.6), Vector2(4.0, 1.0)), Color(0, 0, 0, 0.25))
-		match e.species:
-			SpeciesDB.Species.VILLAGER:
-				_draw_villager(e, p)
-			SpeciesDB.Species.SHEEP:
-				_draw_sheep(e, p)
-			SpeciesDB.Species.WOLF:
-				_draw_wolf(e, p)
+		var tex: Texture2D = _tex_species[e.species] if e.species < _tex_species.size() else null
+		var bar_y := -8.0
+		if tex != null:
+			_draw_creature_sprite(e, p, tex)
+			bar_y = -float(SPRITE_SIZE[e.species]) * 0.85
+		elif e.species == SpeciesDB.Species.VILLAGER:
+			_draw_villager(e, p)
+		elif e.species == SpeciesDB.Species.SHEEP:
+			_draw_sheep(e, p)
+		else:
+			_draw_wolf(e, p)
 		if e.hp < e.max_hp - 0.5:
 			var f := clampf(e.hp / e.max_hp, 0.0, 1.0)
-			draw_rect(Rect2(p + Vector2(-2.5, -8.0), Vector2(5.0, 1.0)), Color(0.2, 0, 0, 0.8))
-			draw_rect(Rect2(p + Vector2(-2.5, -8.0), Vector2(5.0 * f, 1.0)), Color(0.3, 0.95, 0.3))
+			draw_rect(Rect2(p + Vector2(-2.5, bar_y), Vector2(5.0, 1.0)), Color(0.2, 0, 0, 0.8))
+			draw_rect(Rect2(p + Vector2(-2.5, bar_y), Vector2(5.0 * f, 1.0)), Color(0.3, 0.95, 0.3))
+
+
+## Dibuja una textura de tamaño `s` con los "pies" en `p`, volteada si facing < 0.
+## Un Rect2 con ancho negativo hace que Godot voltee la textura horizontalmente.
+func _blit(tex: Texture2D, p: Vector2, s: float, facing: float, color: Color = Color.WHITE) -> void:
+	var w := s if facing >= 0.0 else -s
+	draw_texture_rect(tex, Rect2(p.x - w * 0.5, p.y - s * 0.8, w, s), false, color)
+
+
+func _draw_creature_sprite(e: Entity, p: Vector2, tex: Texture2D) -> void:
+	var s: float = SPRITE_SIZE[e.species]
+	if e.species == SpeciesDB.Species.VILLAGER:
+		_blit(tex, p, s, e.facing)
+		var v: Village = _villages_by_id.get(e.faction) if e.faction >= 0 else null
+		if v != null and _tex_tunic != null:
+			_blit(_tex_tunic, p, s, e.facing, v.color)
+		if e.wood > 0:
+			draw_rect(Rect2(p + Vector2(e.facing * 2.2 - 0.7, -4.0), Vector2(1.6, 1.6)), Color(0.45, 0.28, 0.12))
+		if e.state == Entity.State.CONSTRUCT:
+			draw_line(p + Vector2(e.facing * 2.0, -5.0), p + Vector2(e.facing * 4.0, -7.5), Color(0.9, 0.9, 0.9), 1.0)
+	elif e.species == SpeciesDB.Species.WOLF and e.state == Entity.State.HUNT:
+		_blit(tex, p, s, e.facing, Color(1.0, 0.7, 0.65))
+	else:
+		_blit(tex, p, s, e.facing)
 
 
 func _draw_house(p: Vector2, roof: Color) -> void:
