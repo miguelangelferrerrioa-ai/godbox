@@ -122,7 +122,7 @@ func _tick_fire(i: int) -> void:
 			continue
 		var j := ny * w + nx
 		var t: int = world.cells[j]
-		if t == TerrainDB.Type.FOREST:
+		if t == TerrainDB.Type.FOREST or t == TerrainDB.Type.HOUSE:
 			if _rng.randf() < fire_spread_forest:
 				world.ignite(j)
 		elif t == TerrainDB.Type.GRASS:

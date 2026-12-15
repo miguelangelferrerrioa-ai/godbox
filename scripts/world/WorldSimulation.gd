@@ -27,7 +27,7 @@ const CONFIG_PATH := "res://data/world_gen.json"
 
 ## Elevación asignada a una celda cuando se pinta con un tipo concreto
 ## (indexado por TerrainDB.Type).
-const PAINT_ELEVATION := [0.20, 0.38, 0.44, 0.55, 0.60, 0.78, 0.90, 0.55, 0.55, 0.60, 0.70]
+const PAINT_ELEVATION := [0.20, 0.38, 0.44, 0.55, 0.60, 0.78, 0.90, 0.55, 0.55, 0.60, 0.70, 0.56]
 
 @export var width: int = 256
 @export var height: int = 160
@@ -167,6 +167,9 @@ func ignite(i: int) -> bool:
 		return true
 	if t == TerrainDB.Type.GRASS:
 		put(i, TerrainDB.Type.FIRE, randi_range(8, 14))
+		return true
+	if t == TerrainDB.Type.HOUSE:
+		put(i, TerrainDB.Type.FIRE, randi_range(35, 50))
 		return true
 	return false
 

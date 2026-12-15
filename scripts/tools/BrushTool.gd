@@ -5,6 +5,7 @@ extends Node2D
 ##  - Fuego / Lava: se aplican a lo largo del trazo.
 ##  - Lluvia: cae continuamente mientras se mantiene el clic.
 ##  - Rayo: un impacto por clic.
+##  - Aldeanos / Ovejas / Lobos: invoca un grupo por clic (más grande con más tamaño).
 ## Dibuja también la vista previa del pincel bajo el cursor.
 
 signal hover_changed(cell: Vector2i, terrain: int)
@@ -17,6 +18,7 @@ const MAX_RADIUS := 24
 var world: WorldSimulation
 var renderer: WorldRenderer
 var elements: ElementSystem
+var entities: EntityManager
 
 var current_type: int = TerrainDB.Type.GRASS
 ## Poder activo; PowerDB.Power.NONE = se pinta terreno.
@@ -29,10 +31,11 @@ var _hover_cell := Vector2i(-99999, -99999)
 var _hover_terrain := -2
 
 
-func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> void:
+func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem, ents: EntityManager) -> void:
 	world = sim
 	renderer = rend
 	elements = elem
+	entities = ents
 	z_index = 10
 
 
@@ -58,7 +61,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				var cell := _mouse_cell()
-				if PowerDB.is_single_shot(current_power):
+				var species := PowerDB.spawn_species(current_power)
+				if species >= 0:
+					entities.spawn_group(species, cell, radius)
+				elif current_power == PowerDB.Power.LIGHTNING:
 					elements.lightning_strike(cell)
 				else:
 					_painting = true
@@ -137,7 +143,7 @@ func _draw() -> void:
 		fill = TerrainDB.get_color(current_type)
 	else:
 		fill = PowerDB.get_color(current_power)
-	if PowerDB.is_single_shot(current_power):
+	if current_power == PowerDB.Power.LIGHTNING:
 		# El rayo es puntual: mira de impacto pequeña.
 		r_px = 3.5 * cs
 		draw_line(center - Vector2(r_px, 0), center + Vector2(r_px, 0), preview_color, -1.0)

@@ -19,9 +19,10 @@ enum Type {
 	BURNT = 8,
 	LAVA = 9,
 	ROCK = 10,
+	HOUSE = 11,
 }
 
-const COUNT := 11
+const COUNT := 12
 
 const NAMES := [
 	"Agua profunda",
@@ -35,6 +36,7 @@ const NAMES := [
 	"Tierra quemada",
 	"Lava",
 	"Roca volcánica",
+	"Casa",
 ]
 
 ## Colores base (sRGB). El renderer les aplica una ligera variación por celda.
@@ -51,10 +53,11 @@ const COLORS := [
 	Color(0.180, 0.155, 0.140),  # BURNT
 	Color(0.950, 0.330, 0.050),  # LAVA
 	Color(0.260, 0.240, 0.250),  # ROCK
+	Color(0.560, 0.330, 0.200),  # HOUSE
 ]
 
 ## Intensidad de la variación de color por celda (0 = plano).
-const COLOR_JITTER := [0.04, 0.05, 0.06, 0.08, 0.10, 0.10, 0.03, 0.0, 0.05, 0.0, 0.07]
+const COLOR_JITTER := [0.04, 0.05, 0.06, 0.08, 0.10, 0.10, 0.03, 0.0, 0.05, 0.0, 0.07, 0.03]
 
 ## Tipos disponibles como pincel de terreno en la barra de herramientas (en orden).
 const PAINTABLE := [
@@ -89,7 +92,7 @@ static func is_land(t: int) -> bool:
 
 ## Puede arder (el fuego se propaga a estas celdas).
 static func is_flammable(t: int) -> bool:
-	return t == Type.GRASS or t == Type.FOREST
+	return t == Type.GRASS or t == Type.FOREST or t == Type.HOUSE
 
 
 ## Celdas que el ElementSystem procesa en cada tick.
@@ -100,4 +103,4 @@ static func is_dynamic(t: int) -> bool:
 ## Celdas por las que la lava puede avanzar.
 static func lava_can_enter(t: int) -> bool:
 	return t == Type.SAND or t == Type.GRASS or t == Type.FOREST \
-		or t == Type.BURNT or t == Type.FIRE
+		or t == Type.BURNT or t == Type.FIRE or t == Type.HOUSE

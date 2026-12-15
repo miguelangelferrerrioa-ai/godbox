@@ -3,7 +3,8 @@ extends PanelContainer
 ## Barra de herramientas (vive en un CanvasLayer, no se mueve con la cámara).
 ## Los botones se generan desde TerrainDB.PAINTABLE y PowerDB.LIST (data-driven).
 ##
-## Atajos: 1..6 = terreno, 7 8 9 0 = poderes, [ ] o - + = tamaño, G = nuevo mundo.
+## Atajos: 1..6 = terreno, 7 8 9 0 = poderes, Q E R = vida, [ ] o - + = tamaño,
+## G = nuevo mundo.
 
 signal brush_selected(terrain: int)
 signal power_selected(power: int)
@@ -12,6 +13,7 @@ signal regenerate_requested
 
 @onready var _brush_grid: GridContainer = %BrushGrid
 @onready var _power_grid: GridContainer = %PowerGrid
+@onready var _life_grid: GridContainer = %LifeGrid
 @onready var _size_slider: HSlider = %SizeSlider
 @onready var _size_value: Label = %SizeValue
 @onready var _regen_button: Button = %RegenButton
@@ -20,7 +22,7 @@ signal regenerate_requested
 @onready var _fps_label: Label = %FpsLabel
 
 var _buttons: Array[Button] = []        # terreno
-var _power_buttons: Array[Button] = []  # poderes
+var _power_buttons: Array[Button] = []  # poderes y vida, indexados por id de poder
 var _group := ButtonGroup.new()         # compartido: solo una herramienta activa
 
 
@@ -51,17 +53,24 @@ func _build_brush_buttons() -> void:
 
 
 func _build_power_buttons() -> void:
-	for child in _power_grid.get_children():
-		child.queue_free()
+	for grid in [_power_grid, _life_grid]:
+		for child in (grid as GridContainer).get_children():
+			child.queue_free()
 	_power_buttons.clear()
-	for k in PowerDB.LIST.size():
-		var p: int = PowerDB.LIST[k]
-		var key: String = PowerDB.SHORTCUTS[k]
-		var b := _make_button("%s %s" % [key, PowerDB.get_name_of(p)], PowerDB.get_color(p))
-		b.tooltip_text = "Poder: %s (tecla %s)" % [PowerDB.get_name_of(p), key]
-		b.pressed.connect(func() -> void: power_selected.emit(p))
-		_power_grid.add_child(b)
-		_power_buttons.append(b)
+	_power_buttons.resize(PowerDB.NAMES.size())
+	for p: int in PowerDB.LIST:
+		_power_grid.add_child(_make_power_button(p))
+	for p: int in PowerDB.LIFE_LIST:
+		_life_grid.add_child(_make_power_button(p))
+
+
+func _make_power_button(p: int) -> Button:
+	var key: String = PowerDB.SHORTCUTS[p]
+	var b := _make_button("%s %s" % [key, PowerDB.get_name_of(p)], PowerDB.get_color(p))
+	b.tooltip_text = "%s (tecla %s)" % [PowerDB.get_name_of(p), key]
+	b.pressed.connect(func() -> void: power_selected.emit(p))
+	_power_buttons[p] = b
+	return b
 
 
 func _make_button(text: String, color: Color) -> Button:
@@ -95,8 +104,9 @@ func _highlight(list: Array[Button], index: int) -> void:
 	for b in _buttons:
 		b.set_pressed_no_signal(false)
 	for b in _power_buttons:
-		b.set_pressed_no_signal(false)
-	if index >= 0 and index < list.size():
+		if b != null:
+			b.set_pressed_no_signal(false)
+	if index >= 0 and index < list.size() and list[index] != null:
 		list[index].set_pressed_no_signal(true)
 
 
@@ -133,12 +143,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		brush_selected.emit(TerrainDB.PAINTABLE[digit])
 		get_viewport().set_input_as_handled()
 		return
-	# 7 8 9 0 -> poderes
-	var power_keys := [KEY_7, KEY_8, KEY_9, KEY_0]
-	var pk := power_keys.find(key.keycode)
+	# 7 8 9 0 -> poderes, Q E R -> vida
+	var pk := PowerDB.KEYS.find(key.keycode)
 	if pk >= 0 and pk < _power_buttons.size():
 		_highlight(_power_buttons, pk)
-		power_selected.emit(PowerDB.LIST[pk])
+		power_selected.emit(pk)
 		get_viewport().set_input_as_handled()
 		return
 	match key.keycode:
