@@ -300,7 +300,7 @@ func _danger_vector(e: Entity) -> Vector2:
 				v += away.normalized() / maxf(away.length(), 1.0)
 	if e.species != SpeciesDB.Species.WOLF:
 		var r := 5.0 if e.species == SpeciesDB.Species.SHEEP else 3.5
-		for o in _query(e.pos, r):
+		for o: Entity in _query(e.pos, r):
 			if o.alive and o.species == SpeciesDB.Species.WOLF:
 				var away := e.pos - o.pos
 				if away == Vector2.ZERO:
@@ -421,7 +421,7 @@ func _think_villager(e: Entity, _dt: float) -> void:
 		if world.get_cell(c.x, c.y) == TerrainDB.Type.GRASS and e.wood > 0:
 			var group: Array[Entity] = []
 			var wood := 0
-			for o in _query(e.pos, 6.0):
+			for o: Entity in _query(e.pos, 6.0):
 				if o.alive and o.species == SpeciesDB.Species.VILLAGER and o.faction < 0:
 					group.append(o)
 					wood += o.wood
@@ -587,7 +587,7 @@ func _think_sheep(e: Entity) -> void:
 		# Rebaño: tiende hacia el centro de las ovejas cercanas.
 		var sum := Vector2.ZERO
 		var n := 0
-		for o in _query(e.pos, 6.0):
+		for o: Entity in _query(e.pos, 6.0):
 			if o.alive and o.species == SpeciesDB.Species.SHEEP and o != e:
 				sum += o.pos
 				n += 1
@@ -641,7 +641,7 @@ func _think_wolf(e: Entity) -> void:
 func _nearest_prey(e: Entity) -> Entity:
 	var best: Entity = null
 	var best_d := INF
-	for o in _query(e.pos, 14.0):
+	for o: Entity in _query(e.pos, 14.0):
 		if o.alive and o.species == SpeciesDB.Species.SHEEP:
 			var d := e.pos.distance_squared_to(o.pos)
 			if d < best_d:
@@ -649,11 +649,11 @@ func _nearest_prey(e: Entity) -> Entity:
 				best = o
 	if best != null:
 		return best
-	for o in _query(e.pos, 10.0):
+	for o: Entity in _query(e.pos, 10.0):
 		if not o.alive or o.species != SpeciesDB.Species.VILLAGER:
 			continue
 		var friends := 0
-		for f in _query(o.pos, 4.0):
+		for f: Entity in _query(o.pos, 4.0):
 			if f.alive and f.species == SpeciesDB.Species.VILLAGER and f != o:
 				friends += 1
 		if friends == 0:
