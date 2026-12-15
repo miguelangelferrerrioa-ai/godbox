@@ -1,15 +1,17 @@
 class_name Toolbar
 extends PanelContainer
 ## Barra de herramientas (vive en un CanvasLayer, no se mueve con la cámara).
-## Los botones de pincel se generan desde TerrainDB.PAINTABLE (data-driven).
+## Los botones se generan desde TerrainDB.PAINTABLE y PowerDB.LIST (data-driven).
 ##
-## Atajos: 1..6 = pinceles, [ ] o - + = tamaño, G = nuevo mundo.
+## Atajos: 1..6 = terreno, 7 8 9 0 = poderes, [ ] o - + = tamaño, G = nuevo mundo.
 
 signal brush_selected(terrain: int)
+signal power_selected(power: int)
 signal brush_size_changed(radius: int)
 signal regenerate_requested
 
 @onready var _brush_grid: GridContainer = %BrushGrid
+@onready var _power_grid: GridContainer = %PowerGrid
 @onready var _size_slider: HSlider = %SizeSlider
 @onready var _size_value: Label = %SizeValue
 @onready var _regen_button: Button = %RegenButton
@@ -17,12 +19,14 @@ signal regenerate_requested
 @onready var _info_label: Label = %InfoLabel
 @onready var _fps_label: Label = %FpsLabel
 
-var _buttons: Array[Button] = []
-var _group := ButtonGroup.new()
+var _buttons: Array[Button] = []        # terreno
+var _power_buttons: Array[Button] = []  # poderes
+var _group := ButtonGroup.new()         # compartido: solo una herramienta activa
 
 
 func _ready() -> void:
 	_build_brush_buttons()
+	_build_power_buttons()
 	_size_slider.min_value = BrushTool.MIN_RADIUS
 	_size_slider.max_value = BrushTool.MAX_RADIUS
 	_size_slider.step = 1
@@ -37,20 +41,39 @@ func _build_brush_buttons() -> void:
 	_buttons.clear()
 	var index := 1
 	for t in TerrainDB.PAINTABLE:
-		var b := Button.new()
-		b.toggle_mode = true
-		b.button_group = _group
-		b.text = "%d %s" % [index, TerrainDB.get_name_of(t)]
-		b.icon = _make_swatch(TerrainDB.get_color(t))
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(150, 0)
+		var b := _make_button("%d %s" % [index, TerrainDB.get_name_of(t)], TerrainDB.get_color(t))
 		b.tooltip_text = "Pincel: %s (tecla %d)" % [TerrainDB.get_name_of(t), index]
 		var terrain_id: int = t
 		b.pressed.connect(func() -> void: brush_selected.emit(terrain_id))
 		_brush_grid.add_child(b)
 		_buttons.append(b)
 		index += 1
+
+
+func _build_power_buttons() -> void:
+	for child in _power_grid.get_children():
+		child.queue_free()
+	_power_buttons.clear()
+	for k in PowerDB.LIST.size():
+		var p: int = PowerDB.LIST[k]
+		var key: String = PowerDB.SHORTCUTS[k]
+		var b := _make_button("%s %s" % [key, PowerDB.get_name_of(p)], PowerDB.get_color(p))
+		b.tooltip_text = "Poder: %s (tecla %s)" % [PowerDB.get_name_of(p), key]
+		b.pressed.connect(func() -> void: power_selected.emit(p))
+		_power_grid.add_child(b)
+		_power_buttons.append(b)
+
+
+func _make_button(text: String, color: Color) -> Button:
+	var b := Button.new()
+	b.toggle_mode = true
+	b.button_group = _group
+	b.text = text
+	b.icon = _make_swatch(color)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(150, 0)
+	return b
 
 
 func _make_swatch(c: Color) -> ImageTexture:
@@ -62,15 +85,19 @@ func _make_swatch(c: Color) -> ImageTexture:
 
 ## Sincroniza la UI con el estado del pincel (sin re-emitir señales).
 func set_state(terrain: int, radius: int) -> void:
-	_highlight_button(TerrainDB.PAINTABLE.find(terrain))
+	_highlight(_buttons, TerrainDB.PAINTABLE.find(terrain))
 	_size_slider.set_value_no_signal(radius)
 	_size_value.text = str(radius)
 
 
-## Marca visualmente un botón de pincel sin emitir señales.
-func _highlight_button(index: int) -> void:
-	for j in _buttons.size():
-		_buttons[j].set_pressed_no_signal(j == index)
+## Marca visualmente un botón (de terreno o de poder) y desmarca el resto.
+func _highlight(list: Array[Button], index: int) -> void:
+	for b in _buttons:
+		b.set_pressed_no_signal(false)
+	for b in _power_buttons:
+		b.set_pressed_no_signal(false)
+	if index >= 0 and index < list.size():
+		list[index].set_pressed_no_signal(true)
 
 
 func set_seed(seed_value: int) -> void:
@@ -94,23 +121,33 @@ func _on_size_changed(value: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		var key := event as InputEventKey
-		if not key.pressed or key.echo:
-			return
-		var digit: int = int(key.keycode) - int(KEY_1)
-		if digit >= 0 and digit < _buttons.size():
-			_highlight_button(digit)
-			brush_selected.emit(TerrainDB.PAINTABLE[digit])
+	if not (event is InputEventKey):
+		return
+	var key := event as InputEventKey
+	if not key.pressed or key.echo:
+		return
+	# 1..6 -> terreno
+	var digit: int = int(key.keycode) - int(KEY_1)
+	if digit >= 0 and digit < _buttons.size():
+		_highlight(_buttons, digit)
+		brush_selected.emit(TerrainDB.PAINTABLE[digit])
+		get_viewport().set_input_as_handled()
+		return
+	# 7 8 9 0 -> poderes
+	var power_keys := [KEY_7, KEY_8, KEY_9, KEY_0]
+	var pk := power_keys.find(key.keycode)
+	if pk >= 0 and pk < _power_buttons.size():
+		_highlight(_power_buttons, pk)
+		power_selected.emit(PowerDB.LIST[pk])
+		get_viewport().set_input_as_handled()
+		return
+	match key.keycode:
+		KEY_BRACKETLEFT, KEY_MINUS, KEY_KP_SUBTRACT:
+			_size_slider.value -= 1
 			get_viewport().set_input_as_handled()
-			return
-		match key.keycode:
-			KEY_BRACKETLEFT, KEY_MINUS, KEY_KP_SUBTRACT:
-				_size_slider.value -= 1
-				get_viewport().set_input_as_handled()
-			KEY_BRACKETRIGHT, KEY_PLUS, KEY_EQUAL, KEY_KP_ADD:
-				_size_slider.value += 1
-				get_viewport().set_input_as_handled()
-			KEY_G:
-				regenerate_requested.emit()
-				get_viewport().set_input_as_handled()
+		KEY_BRACKETRIGHT, KEY_PLUS, KEY_EQUAL, KEY_KP_ADD:
+			_size_slider.value += 1
+			get_viewport().set_input_as_handled()
+		KEY_G:
+			regenerate_requested.emit()
+			get_viewport().set_input_as_handled()

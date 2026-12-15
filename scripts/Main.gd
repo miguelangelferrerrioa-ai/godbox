@@ -1,23 +1,33 @@
 extends Node2D
-## Punto de entrada: conecta simulación, renderer, cámara, pincel y UI.
-## Cada sistema es independiente; Main solo cablea señales.
+## Punto de entrada: conecta simulación, elementos, renderer, efectos, cámara,
+## pincel y UI. Cada sistema es independiente; Main solo cablea señales.
 
 @onready var world: WorldSimulation = $WorldSimulation
+@onready var elements: ElementSystem = $ElementSystem
 @onready var renderer: WorldRenderer = $WorldRenderer
+@onready var effects: EffectsLayer = $EffectsLayer
 @onready var brush: BrushTool = $BrushTool
 @onready var camera: CameraController = $Camera
 @onready var toolbar: Toolbar = $UI/Toolbar
+@onready var time_controls: TimeControls = $UI/TimeControls
 
 
 func _ready() -> void:
 	randomize()
 	renderer.setup(world)
-	brush.setup(world, renderer)
+	elements.setup(world)
+	effects.setup(world, renderer)
+	brush.setup(world, renderer, elements)
 
 	toolbar.brush_selected.connect(brush.set_terrain_type)
+	toolbar.power_selected.connect(brush.set_power)
 	toolbar.brush_size_changed.connect(brush.set_radius)
 	toolbar.regenerate_requested.connect(_regenerate)
 	brush.hover_changed.connect(toolbar.set_hover_info)
+
+	time_controls.speed_changed.connect(elements.set_speed)
+	elements.ticked.connect(time_controls.set_tick_info)
+	elements.set_speed(1.0)
 
 	world.generate()
 	toolbar.set_seed(world.current_seed)

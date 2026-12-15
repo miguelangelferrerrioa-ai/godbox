@@ -7,14 +7,27 @@ extends Node
 ## normalizada (0..1) de cada celda, útil para las fases de física (lava, agua...).
 ## Cualquier cambio emite `cells_changed(rect)` para que el renderer redibuje
 ## solo la región afectada.
+##
+## Fase 2: `state` es un array paralelo (1 byte por celda) con el estado de las
+## celdas dinámicas (vida del fuego, cuenta atrás de la tierra quemada, calor de
+## la lava). `active` es el conjunto de celdas dinámicas: el ElementSystem solo
+## recorre esas, nunca el mapa entero. Los cambios hechos por la simulación se
+## acumulan con put()/put_state() y se publican de una vez con flush().
 
 signal world_generated
 signal cells_changed(rect: Rect2i)
+## Lista de índices de celdas modificadas por la simulación (una vez por tick).
+signal cells_updated(indices: PackedInt32Array)
+## Petición de efecto visual (humo, vapor, lluvia, chispa, rayo) en una celda.
+signal fx_requested(kind: int, cell: Vector2i)
+
+enum Fx { SMOKE, STEAM, RAIN, SPARK, BOLT }
 
 const CONFIG_PATH := "res://data/world_gen.json"
 
-## Elevación asignada a una celda cuando se pinta con un tipo concreto.
-const PAINT_ELEVATION := [0.20, 0.38, 0.44, 0.55, 0.60, 0.78, 0.90]
+## Elevación asignada a una celda cuando se pinta con un tipo concreto
+## (indexado por TerrainDB.Type).
+const PAINT_ELEVATION := [0.20, 0.38, 0.44, 0.55, 0.60, 0.78, 0.90, 0.55, 0.55, 0.60, 0.70]
 
 @export var width: int = 256
 @export var height: int = 160
@@ -40,7 +53,12 @@ var forest_moisture: float = 0.55
 # --- Estado del mundo ---
 var cells: PackedByteArray = PackedByteArray()
 var elevation: PackedFloat32Array = PackedFloat32Array()
+var state: PackedByteArray = PackedByteArray()
+## Celdas dinámicas: índice -> true. Se usa como conjunto.
+var active: Dictionary = {}
 var current_seed: int = 0
+
+var _changed: PackedInt32Array = PackedInt32Array()
 
 
 func _ready() -> void:
@@ -104,11 +122,66 @@ func set_cell(x: int, y: int, t: int) -> void:
 		return
 	cells[i] = t
 	elevation[i] = PAINT_ELEVATION[t]
+	state[i] = 0
+	active.erase(i)
 	cells_changed.emit(Rect2i(x, y, 1, 1))
 
 
 func full_rect() -> Rect2i:
 	return Rect2i(0, 0, width, height)
+
+
+func cell_of(i: int) -> Vector2i:
+	return Vector2i(i % width, i / width)
+
+
+# ---------------------------------------------------------------------------
+# API de simulación (usada por ElementSystem). No emite señales por celda:
+# acumula los índices cambiados y flush() los publica de una vez.
+# ---------------------------------------------------------------------------
+
+## Cambia el tipo y el estado de una celda. La elevación no se toca: el fuego
+## o la lava ocupan el terreno sin alterar su altura.
+func put(i: int, t: int, s: int = 0) -> void:
+	cells[i] = t
+	state[i] = clampi(s, 0, 255)
+	if TerrainDB.is_dynamic(t):
+		active[i] = true
+	else:
+		active.erase(i)
+	_changed.append(i)
+
+
+## Cambia solo el estado (vida, calor...) de una celda.
+func put_state(i: int, s: int) -> void:
+	state[i] = clampi(s, 0, 255)
+	_changed.append(i)
+
+
+## Prende fuego a una celda inflamable. Devuelve true si se prendió.
+## La vida del fuego depende del combustible (el bosque arde más tiempo).
+func ignite(i: int) -> bool:
+	var t: int = cells[i]
+	if t == TerrainDB.Type.FOREST:
+		put(i, TerrainDB.Type.FIRE, randi_range(28, 46))
+		return true
+	if t == TerrainDB.Type.GRASS:
+		put(i, TerrainDB.Type.FIRE, randi_range(8, 14))
+		return true
+	return false
+
+
+## Publica los cambios acumulados (una señal para todo el lote).
+func flush() -> void:
+	if _changed.is_empty():
+		return
+	var batch := _changed
+	_changed = PackedInt32Array()
+	cells_updated.emit(batch)
+
+
+func emit_fx(kind: int, i: int) -> void:
+	fx_requested.emit(kind, cell_of(i))
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +199,10 @@ func generate(seed_value: int = -1) -> void:
 	var n := cell_count()
 	cells.resize(n)
 	elevation.resize(n)
+	state.resize(n)
+	state.fill(0)
+	active.clear()
+	_changed = PackedInt32Array()
 
 	var height_noise := FastNoiseLite.new()
 	height_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -268,6 +345,8 @@ func _stamp(center: Vector2i, radius: int, t: int) -> Rect2i:
 				continue
 			cells[i] = t
 			elevation[i] = target_elev
+			state[i] = 0
+			active.erase(i)
 			bx0 = mini(bx0, x)
 			by0 = mini(by0, y)
 			bx1 = maxi(bx1, x)

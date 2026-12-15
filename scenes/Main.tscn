@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/Main.gd" id="1_main"]
 [ext_resource type="Script" path="res://scripts/world/WorldSimulation.gd" id="2_world"]
@@ -6,6 +6,9 @@
 [ext_resource type="Script" path="res://scripts/tools/BrushTool.gd" id="4_brush"]
 [ext_resource type="Script" path="res://scripts/camera/CameraController.gd" id="5_camera"]
 [ext_resource type="Script" path="res://scripts/ui/Toolbar.gd" id="6_toolbar"]
+[ext_resource type="Script" path="res://scripts/world/ElementSystem.gd" id="7_elements"]
+[ext_resource type="Script" path="res://scripts/world/EffectsLayer.gd" id="8_effects"]
+[ext_resource type="Script" path="res://scripts/ui/TimeControls.gd" id="9_time"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 bg_color = Color(0.08, 0.09, 0.12, 0.88)
@@ -29,6 +32,12 @@ script = ExtResource("2_world")
 texture_filter = 1
 centered = false
 script = ExtResource("3_renderer")
+
+[node name="ElementSystem" type="Node" parent="."]
+script = ExtResource("7_elements")
+
+[node name="EffectsLayer" type="Node2D" parent="."]
+script = ExtResource("8_effects")
 
 [node name="BrushTool" type="Node2D" parent="."]
 script = ExtResource("4_brush")
@@ -63,6 +72,18 @@ theme_override_font_sizes/font_size = 18
 text = "GodBox · Terreno"
 
 [node name="BrushGrid" type="GridContainer" parent="UI/Toolbar/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 4
+theme_override_constants/v_separation = 4
+columns = 2
+
+[node name="PowersTitle" type="Label" parent="UI/Toolbar/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.45, 1)
+text = "Poderes"
+
+[node name="PowerGrid" type="GridContainer" parent="UI/Toolbar/Margin/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/h_separation = 4
@@ -126,4 +147,37 @@ theme_override_colors/font_color = Color(0.6, 0.62, 0.68, 1)
 theme_override_font_sizes/font_size = 12
 text = "Clic izq: pintar · Rueda: zoom
 Clic der/central: mover · WASD: mover
-1-6: pincel · [ ] o - +: tamaño · Inicio: encuadrar"
+1-6: terreno · 7-0: poderes · - +: tamaño
+Espacio: pausa · Inicio: encuadrar"
+
+[node name="TimeControls" type="PanelContainer" parent="UI"]
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -200.0
+offset_top = 10.0
+offset_right = 200.0
+offset_bottom = 50.0
+grow_horizontal = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+script = ExtResource("9_time")
+
+[node name="Margin" type="MarginContainer" parent="UI/TimeControls"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 6
+
+[node name="SpeedRow" type="HBoxContainer" parent="UI/TimeControls/Margin"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="TickLabel" type="Label" parent="UI/TimeControls/Margin/SpeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.78, 0.85, 1)
+text = "Tick 0"
+horizontal_alignment = 2

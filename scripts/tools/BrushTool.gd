@@ -1,6 +1,10 @@
 class_name BrushTool
 extends Node2D
-## Pincel de terreno: clic izquierdo (mantener) para pintar.
+## Pincel: clic izquierdo (mantener) para pintar terreno o usar un poder.
+##  - Terreno: pinta el tipo elegido (trazo continuo).
+##  - Fuego / Lava: se aplican a lo largo del trazo.
+##  - Lluvia: cae continuamente mientras se mantiene el clic.
+##  - Rayo: un impacto por clic.
 ## Dibuja también la vista previa del pincel bajo el cursor.
 
 signal hover_changed(cell: Vector2i, terrain: int)
@@ -12,8 +16,11 @@ const MAX_RADIUS := 24
 
 var world: WorldSimulation
 var renderer: WorldRenderer
+var elements: ElementSystem
 
 var current_type: int = TerrainDB.Type.GRASS
+## Poder activo; PowerDB.Power.NONE = se pinta terreno.
+var current_power: int = PowerDB.Power.NONE
 var radius: int = 3
 
 var _painting := false
@@ -22,14 +29,21 @@ var _hover_cell := Vector2i(-99999, -99999)
 var _hover_terrain := -2
 
 
-func setup(sim: WorldSimulation, rend: WorldRenderer) -> void:
+func setup(sim: WorldSimulation, rend: WorldRenderer, elem: ElementSystem) -> void:
 	world = sim
 	renderer = rend
+	elements = elem
 	z_index = 10
 
 
 func set_terrain_type(t: int) -> void:
 	current_type = t
+	current_power = PowerDB.Power.NONE
+	queue_redraw()
+
+
+func set_power(p: int) -> void:
+	current_power = p
 	queue_redraw()
 
 
@@ -43,15 +57,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				_painting = true
-				_last_cell = _mouse_cell()
-				world.paint_circle(_last_cell, radius, current_type)
+				var cell := _mouse_cell()
+				if PowerDB.is_single_shot(current_power):
+					elements.lightning_strike(cell)
+				else:
+					_painting = true
+					_last_cell = cell
+					_apply_stroke(cell, cell, 1.0 / 60.0)
 			else:
 				_painting = false
 			get_viewport().set_input_as_handled()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if world == null or renderer == null:
 		return
 	var cell := _mouse_cell()
@@ -60,8 +78,14 @@ func _process(_delta: float) -> void:
 	if _painting and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_painting = false
 
-	if _painting and cell != _last_cell:
-		world.paint_line(_last_cell, cell, radius, current_type)
+	if _painting:
+		if current_power == PowerDB.Power.RAIN:
+			elements.rain_area(cell, radius, delta)
+		elif current_power == PowerDB.Power.LAVA:
+			# La lava sigue manando mientras se mantenga pulsado.
+			_apply_stroke(_last_cell, cell, delta)
+		elif cell != _last_cell:
+			_apply_stroke(_last_cell, cell, delta)
 		_last_cell = cell
 
 	var terrain := world.get_cell(cell.x, cell.y)
@@ -70,6 +94,30 @@ func _process(_delta: float) -> void:
 		_hover_terrain = terrain
 		hover_changed.emit(cell, terrain)
 		queue_redraw()
+
+
+## Aplica la herramienta actual a lo largo del segmento from -> to.
+func _apply_stroke(from: Vector2i, to: Vector2i, delta: float) -> void:
+	if current_power == PowerDB.Power.NONE:
+		world.paint_line(from, to, radius, current_type)
+		return
+	if current_power == PowerDB.Power.RAIN:
+		elements.rain_area(to, radius, delta)
+		return
+	var delta_c := to - from
+	var steps := maxi(absi(delta_c.x), absi(delta_c.y))
+	var spacing := maxi(1, radius / 2)
+	var i := 0
+	while true:
+		var f := 0.0 if steps == 0 else float(i) / float(steps)
+		var p := Vector2i(roundi(lerpf(from.x, to.x, f)), roundi(lerpf(from.y, to.y, f)))
+		if current_power == PowerDB.Power.FIRE:
+			elements.ignite_area(p, radius)
+		elif current_power == PowerDB.Power.LAVA:
+			elements.pour_lava(p, radius)
+		if i >= steps:
+			break
+		i = mini(i + spacing, steps)
 
 
 func _mouse_cell() -> Vector2i:
@@ -84,7 +132,16 @@ func _draw() -> void:
 	var cs := float(renderer.cell_size)
 	var center := renderer.cell_to_global(_hover_cell)
 	var r_px := (float(radius) + 0.5) * cs
-	var fill := TerrainDB.get_color(current_type)
+	var fill: Color
+	if current_power == PowerDB.Power.NONE:
+		fill = TerrainDB.get_color(current_type)
+	else:
+		fill = PowerDB.get_color(current_power)
+	if PowerDB.is_single_shot(current_power):
+		# El rayo es puntual: mira de impacto pequeña.
+		r_px = 3.5 * cs
+		draw_line(center - Vector2(r_px, 0), center + Vector2(r_px, 0), preview_color, -1.0)
+		draw_line(center - Vector2(0, r_px), center + Vector2(0, r_px), preview_color, -1.0)
 	fill.a = 0.25
 	draw_circle(center, r_px, fill)
 	# width -1 = línea de 1 píxel de pantalla, independiente del zoom.
